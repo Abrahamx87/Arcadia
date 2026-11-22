@@ -1,5 +1,6 @@
 // Arcadia — interfaz de la app (biblioteca + estudio).
 import { makeMp4, videoSupported } from './video.js';
+import { createPlayer } from './player.js';
 import * as store from './store.js';
 import { Engine, projectEnd, DEMO } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams } from './effects.js';
@@ -20,7 +21,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.23';
+const VERSION = '0.24';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -256,8 +257,11 @@ function renderLibrary() {
   $('#project-list').innerHTML = list.map((p) => {
     const sync = SYNC[p.syncStatus] || SYNC.LOCAL;
     return `<div style="display:flex;align-items:center">
+      ${trash || !p.tracks.some((t) => t.regions.length) ? `<div class="cover" style="background:linear-gradient(135deg, ${p.color}, #111)">${icon('ic-note')}</div>`
+        : `<button class="cover play-cover${player?.project === p && player.playing ? ' playing' : ''}" data-play="${p.id}" aria-label="Reproducir ${esc(p.title)}" style="background:linear-gradient(135deg, ${p.color}, #111)">
+          <svg class="i pc-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.8-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
+          <span class="pc-eq"><i></i><i></i><i></i></span></button>`}
       <button class="proj" data-open="${p.id}">
-        <div class="cover" style="background:linear-gradient(135deg, ${p.color}, #111)">${icon('ic-note')}</div>
         <div class="proj-info">
           <div class="proj-title"><span>${esc(p.title)}</span>${icon('ic-lock', 'sm lock')}</div>
           <div class="sub">Abraham · ${fmtDate(p.updatedAt)} · ${p.tracks.length} pistas</div>
@@ -272,6 +276,12 @@ function renderLibrary() {
 $('#library').addEventListener('click', async (e) => {
   const f = e.target.closest('[data-filter]');
   if (f) { S.filter = f.dataset.filter; renderLibrary(); return; }
+  const pl = e.target.closest('[data-play]');
+  if (pl) {
+    const p = S.projects.find((x) => x.id === pl.dataset.play);
+    if (player.project === p) player.toggle(); else player.start(p);
+    return;
+  }
   const open = e.target.closest('[data-open]');
   if (open) {
     const p = S.projects.find((x) => x.id === open.dataset.open);
@@ -299,6 +309,7 @@ function projectMenu(p) {
       ${trash ? `
         <button class="sheet-item" data-a="restore">${icon('ic-restore')}Restaurar</button>
         <button class="sheet-item danger" data-a="forever">${icon('ic-delete')}Eliminar para siempre</button>` : `
+        <button class="sheet-item" data-a="play">${icon('ic-play')}Reproducir</button>
         <button class="sheet-item" data-a="open">${icon('ic-note')}Abrir en el Studio</button>
         <button class="sheet-item" data-a="rename">${icon('ic-edit')}Renombrar</button>
         <button class="sheet-item" data-a="dup">${icon('ic-copy')}Duplicar</button>
@@ -309,6 +320,7 @@ function projectMenu(p) {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (!a) return;
       closeSheet();
+      if (a === 'play') { await player.start(p); player.openFull(); }
       if (a === 'open') location.hash = '#p-' + p.id;
       if (a === 'rename') {
         const t = await dialog({ title: 'Renombrar proyecto', value: p.title, ok: 'Guardar' });
@@ -1860,6 +1872,7 @@ function resultSheet(blob, fileName, type, kind) {
 // Navegación (con #, así el botón "atrás" del cel funciona)
 // =====================================================================
 async function openProject(p) {
+  player.hide();
   S.project = p;
   S.sel = { trackId: null, regionId: null };
   S.undo = []; S.redo = [];
@@ -2018,6 +2031,7 @@ async function route() {
     $('#studio').classList.add('hidden');
     $('#library').classList.remove('hidden');
     renderLibrary();
+    player.refresh();
   }
 }
 $('#back').addEventListener('click', () => { location.hash = ''; });
@@ -2027,6 +2041,23 @@ window.addEventListener('pagehide', () => { if (S.project) store.saveProject(S.p
 // =====================================================================
 // Arranque
 // =====================================================================
+// ---------- Reproductor (la pantalla "Reproduciendo" de Opsound) ----------
+const COVER_PREFIX = 'cover:';
+const player = createPlayer({
+  engine, projectEnd, toast, esc, openSheet, closeSheet, sheetHead,
+  projects: () => S.projects,
+  async coverFor(p) {
+    if (p.cover) { try { const rec = await store.loadAudio(COVER_PREFIX + p.id); if (rec?.blob) return rec.blob; } catch (e) {} }
+    return (await defaultCover()).blob;
+  },
+  async setCover(p, blob) {
+    if (blob) await store.saveAudio(COVER_PREFIX + p.id, blob, 'portada');
+    p.cover = !!blob;
+    p.updatedAt = Date.now();
+    await store.saveProject(p);
+  },
+  openStudio(p) { location.hash = '#p-' + p.id; },
+});
 (() => { const sp = $('#splash'); if (!sp) return; setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, 1100); })();
 $('#app-version').textContent = 'v' + VERSION;
 (async function init() {
