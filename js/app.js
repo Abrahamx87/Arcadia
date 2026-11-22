@@ -21,7 +21,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.24';
+const VERSION = '0.25';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -256,7 +256,7 @@ function renderLibrary() {
   }
   $('#project-list').innerHTML = list.map((p) => {
     const sync = SYNC[p.syncStatus] || SYNC.LOCAL;
-    return `<div style="display:flex;align-items:center">
+    return `<div class="proj-row">
       ${trash || !p.tracks.some((t) => t.regions.length) ? `<div class="cover" style="background:linear-gradient(135deg, ${p.color}, #111)">${icon('ic-note')}</div>`
         : `<button class="cover play-cover${player?.project === p && player.playing ? ' playing' : ''}" data-play="${p.id}" aria-label="Reproducir ${esc(p.title)}" style="background:linear-gradient(135deg, ${p.color}, #111)">
           <svg class="i pc-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.8-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
@@ -264,7 +264,7 @@ function renderLibrary() {
       <button class="proj" data-open="${p.id}">
         <div class="proj-info">
           <div class="proj-title"><span>${esc(p.title)}</span>${icon('ic-lock', 'sm lock')}</div>
-          <div class="sub">Abraham · ${fmtDate(p.updatedAt)} · ${p.tracks.length} pistas</div>
+          <div class="sub">Abraham · ${fmtDate(p.updatedAt)} · ${p.tracks.length} ${p.tracks.length === 1 ? 'pista' : 'pistas'}</div>
         </div>
         <svg class="i" style="color:${sync.color}" aria-label="${sync.label}"><use href="#${sync.icon}"/></svg>
       </button>
