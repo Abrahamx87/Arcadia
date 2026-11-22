@@ -485,3 +485,15 @@ html, body { touch-action: pan-x pan-y; }           /* el navegador no hace zoom
 .cover-note { text-align: center; margin-bottom: 10px; }
 .cover-check { gap: 12px; }
 .cover-check input { width: 20px; height: 20px; accent-color: #fff; }
+
+/* ===== v0.23 · recibir pistas de Abraham CT Music ===== */
+.send-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 12px; border-radius: 14px; background: #161616; }
+.send-item .i { width: 22px; height: 22px; opacity: .8; }
+.send-item span, .send-proj span { display: flex; flex-direction: column; min-width: 0; font-weight: 600; }
+.send-item small, .send-proj small { font-size: 12px; font-weight: 400; opacity: .6; margin-top: 2px; }
+.send-label { font-size: 12px; opacity: .55; margin: 14px 4px 4px; }
+.send-list.all { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.send-dot { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.send-more { width: 100%; margin-top: 8px; }
+.send-new { display: flex; gap: 8px; margin-bottom: 4px; }
+.send-new .text-input { flex: 1; min-width: 0; margin: 0; }

@@ -20,7 +20,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.22';
+const VERSION = '0.23';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1876,7 +1876,135 @@ async function openProject(p) {
   if (S.project === p) renderStudio();
 }
 
+// =====================================================================
+// Recibir pistas desde Abraham CT Music ("Mandar a Arcadia")
+// =====================================================================
+// Solo se aceptan pistas que vengan de tu página (nadie más puede mandarte archivos por este link).
+const TRUSTED_SOURCES = ['https://uknowmjau--amia-web.us-east.modal.run'];
+let incoming = null;
+function takeIncoming() {
+  const m = location.hash.match(/^#recibir=(.+)$/);
+  if (!m) return false;
+  // Se borra del historial de inmediato: el link trae el permiso para bajar la pista.
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const d = JSON.parse(decodeURIComponent(m[1]));
+    const u = new URL(d.u);
+    if (!TRUSTED_SOURCES.includes(u.origin)) throw new Error('origen no permitido');
+    incoming = { url: u.href, name: String(d.n || 'Pista').replace(/\.[a-z0-9]{2,4}$/i, '').slice(0, 80), from: String(d.de || 'Abraham CT Music').slice(0, 40) };
+  } catch (err) {
+    console.warn('Link de envío inválido', err);
+    incoming = null;
+    toast('Ese link de envío no es válido');
+  }
+  return true;
+}
+
+function sendSheet() {
+  if (!incoming) return;
+  const item = incoming;
+  const list = S.projects.filter((p) => !p.deletedAt).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  let showAll = false, creating = false;
+  const row = (p) => `<button class="sheet-item send-proj" data-pid="${esc(p.id)}">
+      <i class="send-dot" style="background:${p.color || '#888'}"></i>
+      <span>${esc(p.title)}<small>${p.tracks.length} ${p.tracks.length === 1 ? 'pista' : 'pistas'} · ${timeAgo(p.updatedAt)}</small></span></button>`;
+  const render = (el) => {
+    const shown = showAll ? list : list.slice(0, 3);
+    el.innerHTML = sheetHead('¿A qué proyecto mandar?') + `<div class="sheet-body">
+      <div class="send-item">${icon('ic-wave')}<span>${esc(item.name)}<small>De ${esc(item.from)}</small></span></div>
+      ${creating ? `<div class="send-new">
+          <input class="text-input" id="send-title" maxlength="60" placeholder="Nombre del proyecto nuevo" autocomplete="off">
+          <button class="btn primary" data-a="create">Crear</button>
+        </div>`
+      : `<button class="sheet-item send-create" data-a="new">${icon('ic-add')}Crear proyecto</button>`}
+      ${list.length ? `<div class="send-label">${showAll ? 'Todos tus proyectos' : 'Recientes'}</div>
+        <div class="send-list${showAll ? ' all' : ''}">${shown.map(row).join('')}</div>` : '<div class="sub">Todavía no tienes proyectos: crea uno.</div>'}
+      ${!showAll && list.length > 3 ? `<button class="btn ghost send-more" data-a="all">Mostrar todos (${list.length})</button>` : ''}
+    </div>`;
+    if (creating) setTimeout(() => el.querySelector('#send-title')?.focus(), 60);
+  };
+  openSheet((el) => {
+    render(el);
+    el.onkeydown = (e) => { if (e.key === 'Enter' && e.target.id === 'send-title') el.querySelector('[data-a="create"]').click(); };
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) { incoming = null; return closeSheet(); }
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'all') { showAll = true; render(el); return; }
+      if (a === 'new') { creating = true; render(el); return; }
+      if (a === 'create') {
+        const title = (el.querySelector('#send-title').value || '').trim();
+        if (!title) { el.querySelector('#send-title').focus(); return toast('Ponle nombre al proyecto'); }
+        const p = makeProject(title.slice(0, 60));
+        S.projects.unshift(p);
+        await store.saveProject(p);
+        return deliver(item, p);
+      }
+      const pid = e.target.closest('[data-pid]')?.dataset.pid;
+      if (pid) deliver(item, S.projects.find((p) => p.id === pid));
+    };
+  });
+}
+
+function timeAgo(t) {
+  if (!t) return '';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'ahorita';
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'ayer' : `hace ${d} días`;
+}
+
+/** Baja la pista directo de tu página (sin pasar por Descargas) y la mete al proyecto. */
+async function deliver(item, project) {
+  if (!project) return;
+  closeSheet();
+  incoming = null;
+  const done = busy('Trayendo la pista…');
+  const say = (t) => { const b = document.querySelector('.busy > div'); if (b) b.lastChild.textContent = t; };
+  try {
+    const res = await fetch(item.url, { mode: 'cors', credentials: 'omit' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = +res.headers.get('content-length') || 0;
+    const reader = res.body.getReader();
+    const parts = [];
+    let got = 0;
+    for (;;) {
+      const { done: end, value } = await reader.read();
+      if (end) break;
+      parts.push(value); got += value.length;
+      say(total ? `Trayendo la pista… ${Math.round((got / total) * 100)} %` : `Trayendo la pista… ${(got / 1048576).toFixed(1)} MB`);
+    }
+    const blob = new Blob(parts, { type: res.headers.get('content-type') || 'audio/wav' });
+    say('Preparando la pista…');
+    const audioId = uid();
+    const buf = await engine.addBuffer(audioId, await blob.arrayBuffer());
+    await store.saveAudio(audioId, blob, item.name);
+    const add = (p) => {
+      const t = makeTrack(p, guessType(item.name), item.name.slice(0, 40));
+      t.regions.push({ id: uid(), name: item.name, audioId, start: 0, offset: 0, length: buf.duration });
+      p.tracks.push(t);
+    };
+    if (S.project === project) commit(add);
+    else { add(project); project.updatedAt = Date.now(); await store.saveProject(project); }
+    done();
+    if (location.hash !== '#p-' + project.id) location.hash = 'p-' + project.id;
+    else renderStudio();
+    toast(`«${item.name}» llegó a ${project.title} ✨`);
+  } catch (err) {
+    console.error(err);
+    done();
+    toast('No se pudo traer la pista. Revisa tu internet e inténtalo otra vez.');
+  }
+}
+
 async function route() {
+  if (takeIncoming()) {
+    await route();
+    if (incoming) sendSheet();
+    return;
+  }
   closeSheet();
   const m = location.hash.match(/^#p-(.+)$/);
   const p = m && S.projects.find((x) => x.id === m[1] && !x.deletedAt);
