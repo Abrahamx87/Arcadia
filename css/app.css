@@ -613,4 +613,4 @@ body.has-mini .lib-scroll { padding-bottom: calc(var(--safe-bottom) + 180px); }
 .cut-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .cut-actions .chip-btn { flex-direction: row; gap: 6px; font-size: 13px; padding: 8px 14px; background: var(--surface-2); color: var(--text); }
 .cut-actions .chip-btn.primary { background: #fff; color: #000; font-weight: 700; }
-body.cutting .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 110px); }
+body.cutting .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6px); padding: 9px 14px; }
