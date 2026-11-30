@@ -1,8 +1,9 @@
 // Arcadia — interfaz de la app (biblioteca + estudio).
 import { makeMp4, videoSupported } from './video.js';
 import { createPlayer } from './player.js';
+import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
-import { Engine, projectEnd, DEMO } from './engine.js';
+import { Engine, projectEnd, DEMO, encodeWav } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
@@ -21,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.25';
+const VERSION = '0.26';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -371,7 +372,7 @@ function renderStudio() {
       const loading = !engine.buffers.has(r.audioId);
       const sel = S.sel.regionId === r.id;
       return `<div class="region ${sel ? 'selected' : ''} ${loading ? 'loading' : ''}" data-region="${r.id}" data-track="${t.id}"
-        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(t.color, 0.5)};opacity:${dim ? 0.35 : 1}">${sel ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : ''}</div>`;
+        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(t.color, 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}</div>`;
     }).join('');
     // Como en BandLab: cada pista tiene su fondo del mismo color (oscuro) de lado a lado,
     // y antes del inicio de la canción se ve su nombre con el botón +Fx.
@@ -559,8 +560,104 @@ function drawRuler(p, width, scale) {
 
 function renderEditBar() {
   const r = findRegion(S.sel.regionId);
-  $('#editbar').classList.toggle('hidden', !r);
+  if (S.cut && (!r || r.region.id !== S.cut.regionId)) S.cut = null;
+  $('#editbar').classList.toggle('hidden', !r || !!S.cut);
+  $('#cutbar').classList.toggle('hidden', !S.cut);
+  document.body.classList.toggle('cutting', !!S.cut);
   if (r) $('#region-label').textContent = r.region.name;
+}
+
+// =====================================================================
+// Efectos de corte: marcas un pedacito (ej. la sílaba "ca") y le picas a un efecto
+// =====================================================================
+function cutHtml(r, scale) {
+  if (!S.cut || S.cut.regionId !== r.id) return '';
+  const { a, b } = S.cut;
+  return `<div class="cut-sel" data-cut="move" style="left:${a * scale}px;width:${Math.max(2, (b - a) * scale)}px">
+    <i class="cut-h l" data-cut="l" aria-label="Inicio del pedacito"></i><i class="cut-h r" data-cut="r" aria-label="Final del pedacito"></i>
+    <span class="cut-len">${Math.round((b - a) * 1000)} ms</span></div>`;
+}
+function enterCut() {
+  const f = findRegion(S.sel.regionId); if (!f) return;
+  if (engine.playing) stopPlayback();
+  const r = f.region, pos = engine.position;
+  let a = pos > r.start + 0.01 && pos < r.start + r.length - 0.05 ? pos - r.start : Math.min(r.length * 0.1, 1);
+  const b = Math.min(r.length, a + 0.35);
+  a = Math.max(0, Math.min(a, b - 0.05));
+  S.cut = { regionId: r.id, a, b };
+  // Zoom para que una sílaba se vea grande (unos 3 segundos en pantalla)
+  engine.startPos = r.start + a;
+  const want = ($('#timeline').clientWidth - headerW()) / 3;
+  if (S.pps < want) zoomAround(want); else { renderStudio(); settleScroll(engine.startPos); updatePlayhead(); }
+}
+function exitCut() { S.cut = null; renderStudio(); }
+
+let cutDrag = null;
+function startCutDrag(e, h) {
+  const el = h.closest('.cut-sel');
+  const f = findRegion(S.cut.regionId);
+  cutDrag = { el, kind: h.dataset.cut, x0: e.clientX, a0: S.cut.a, b0: S.cut.b, len: f.region.length };
+  h.setPointerCapture(e.pointerId);
+}
+function moveCutDrag(e) {
+  const d = cutDrag, dt = (e.clientX - d.x0) / pps(), MIN = 0.03;
+  let { a0: a, b0: b } = d;
+  if (d.kind === 'l') a = clamp(a + dt, 0, b - MIN);
+  else if (d.kind === 'r') b = clamp(b + dt, a + MIN, d.len);
+  else { const w = b - a; a = clamp(a + dt, 0, d.len - w); b = a + w; }
+  S.cut.a = a; S.cut.b = b;
+  d.el.style.left = a * pps() + 'px';
+  d.el.style.width = Math.max(2, (b - a) * pps()) + 'px';
+  d.el.querySelector('.cut-len').textContent = Math.round((b - a) * 1000) + ' ms';
+}
+function endCutDrag() { setTimeout(() => { cutDrag = null; }, 0); }
+
+/** Escucha el pedacito con un poquito de antes y de después. */
+function previewCut() {
+  const f = findRegion(S.cut.regionId); if (!f) return;
+  if (engine.playing) stopPlayback();
+  const from = Math.max(0, f.region.start + S.cut.a - 1.6);
+  const until = f.region.start + S.cut.b + 0.8;
+  engine.startPos = from;
+  startPlayback();
+  clearTimeout(previewCut.t);
+  previewCut.t = setTimeout(() => { if (engine.playing) stopPlayback(); }, (until - from) * 1000 + 150);
+}
+
+async function applyCut(kind) {
+  const f = findRegion(S.cut.regionId); if (!f) return;
+  if (engine.playing) stopPlayback();
+  const r = f.region, fx = CUT_FX.find((x) => x.id === kind);
+  const done = busy(`Aplicando ${fx.name}…`);
+  try {
+    const src = await engine.getBuffer(r.audioId);
+    const sr = src.sampleRate;
+    const o = Math.round(r.offset * sr), n = Math.max(1, Math.round(r.length * sr));
+    const chans = [];
+    for (let c = 0; c < src.numberOfChannels; c++) {
+      const out = new Float32Array(n);
+      out.set(src.getChannelData(c).subarray(o, Math.min(src.length, o + n)));
+      chans.push(out);
+    }
+    const res = await applyCutFx(kind, chans, sr, Math.round(S.cut.a * sr), Math.round(S.cut.b * sr), S.project.bpm);
+    // Si el efecto necesita espacio antes (reverb al revés) y la canción empieza ahí, se recorta lo que no cabe
+    let pre = res.pre, cutFront = 0;
+    if (pre / sr > r.start) { cutFront = Math.round((pre / sr - r.start) * sr); pre -= cutFront; }
+    const len = res.chans[0].length - cutFront;
+    const buf = new AudioBuffer({ length: len, numberOfChannels: res.chans.length, sampleRate: sr });
+    res.chans.forEach((ch, c) => buf.copyToChannel(cutFront ? ch.subarray(cutFront) : ch, c));
+    const id = uid();
+    engine.registerBuffer(id, buf);
+    await store.saveAudio(id, encodeWav(buf), r.name);
+    const shift = pre / sr;
+    commit(() => { r.audioId = id; r.offset = 0; r.start -= shift; r.length = buf.duration; });
+    S.cut.a += shift; S.cut.b += shift;
+    done();
+    renderStudio();
+    toast(`${fx.name} listo ✨ · ↶ para deshacer`);
+  } catch (err) {
+    console.error(err); done(); toast('No se pudo aplicar el efecto');
+  }
 }
 
 function findRegion(id) {
@@ -833,7 +930,7 @@ $('#tracks').addEventListener('click', (e) => {
     else { S.sel = { trackId: id, regionId: null }; renderStudio(); }
     return;
   }
-  if (e.target.closest('[data-trim]') || trim) return;
+  if (e.target.closest('[data-trim]') || trim || e.target.closest('[data-cut]') || cutDrag) return;
   const reg = e.target.closest('[data-region]');
   if (reg) { S.sel = { trackId: reg.dataset.track, regionId: reg.dataset.region }; renderStudio(); return; }
   const lane = e.target.closest('[data-lane]');
@@ -934,6 +1031,9 @@ function endTrim() {
 
 $('#tracks').addEventListener('pointerdown', (e) => {
   if (S.recording) return;
+  const ch = S.cut && e.target.closest('[data-cut]');
+  if (ch) { e.stopPropagation(); startCutDrag(e, ch); return; }
+  if (S.cut && e.target.closest('.region.selected')) return; // en modo pedacito la región no se mueve
   const knob = e.target.closest('[data-trim]');
   if (knob) { e.stopPropagation(); startTrim(e, knob); return; }
   const el = e.target.closest('.region.selected');
@@ -944,6 +1044,7 @@ $('#tracks').addEventListener('pointerdown', (e) => {
   el.setPointerCapture(e.pointerId);
 });
 $('#tracks').addEventListener('pointermove', (e) => {
+  if (cutDrag) return moveCutDrag(e);
   if (trim) return moveTrim(e);
   if (!drag) return;
   const dx = e.clientX - drag.x0;
@@ -956,6 +1057,7 @@ $('#tracks').addEventListener('pointermove', (e) => {
   drag.el.style.left = s * pps() + 'px';
 });
 const endDrag = () => {
+  if (cutDrag) return endCutDrag();
   if (trim) return endTrim();
   if (!drag) return;
   const d = drag;
@@ -968,6 +1070,15 @@ $('#tracks').addEventListener('pointercancel', endDrag);
 
 // ---------- Barra de edición de región ----------
 $('#r-close').addEventListener('click', () => { S.sel.regionId = null; renderStudio(); });
+$('#r-fx').addEventListener('click', enterCut);
+$('#cutbar').innerHTML = `<div class="cut-head"><b>Marca el pedacito</b><span>Arrastra las orillas amarillas · ej. la sílaba "ca"</span></div>
+  <div class="cut-fx">${CUT_FX.map((x) => `<button class="cut-btn" data-cfx="${x.id}"><b>${x.name}</b><small>${x.hint}</small></button>`).join('')}</div>
+  <div class="cut-actions"><button class="chip-btn" id="cut-play">${icon('ic-play', 'sm')}Escuchar</button><button class="chip-btn primary" id="cut-done">Listo</button></div>`;
+$('#cutbar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cfx]'); if (b) return applyCut(b.dataset.cfx);
+  if (e.target.closest('#cut-play')) return previewCut();
+  if (e.target.closest('#cut-done')) return exitCut();
+});
 $('#r-del').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
   commit(() => { f.track.regions = f.track.regions.filter((r) => r !== f.region); });
@@ -1875,6 +1986,7 @@ async function openProject(p) {
   player.hide();
   S.project = p;
   S.sel = { trackId: null, regionId: null };
+  S.cut = null;
   S.undo = []; S.redo = [];
   toggleMixer(false, false);
   engine.startPos = 0;

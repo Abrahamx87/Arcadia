@@ -1,9 +1,9 @@
 // Service worker de Arcadia: guarda la app para que abra rápido y funcione sin internet.
 // Siempre pregunta primero al servidor si hay una versión nueva (sin usar copias viejas).
-const CACHE = 'arcadia-v25';
+const CACHE = 'arcadia-v26';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './css/app.css',
   './js/app.js', './js/engine.js', './js/effects.js', './js/store.js', './js/master.js', './js/pitch-worklet.js', './js/wordfx.js',
-  './js/video.js', './js/player.js', './js/mp4mux.js', './img/logo.jpg'];
+  './js/video.js', './js/player.js', './js/cutfx.js', './js/mp4mux.js', './img/logo.jpg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));

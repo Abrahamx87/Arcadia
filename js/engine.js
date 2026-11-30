@@ -121,6 +121,12 @@ export class Engine {
     return new Promise((res, rej) => ctx.decodeAudioData(arrayBuffer, res, rej));
   }
 
+  /** Guarda un audio ya hecho (por ejemplo, uno con un efecto de corte aplicado). */
+  registerBuffer(audioId, buf) {
+    this.buffers.set(audioId, buf);
+    this.peaks.set(audioId, computePeaks(buf));
+  }
+
   async addBuffer(audioId, arrayBuffer) {
     const buf = await this.decode(arrayBuffer);
     this.buffers.set(audioId, buf);

@@ -10,7 +10,7 @@
 <title>Arcadia</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/app.css?v=0.25">
+<link rel="stylesheet" href="css/app.css?v=0.26">
 </head>
 <body>
 
@@ -69,12 +69,14 @@
   <footer class="bottom">
     <div id="editbar" class="editbar hidden">
       <div class="rlabel" id="region-label"></div>
+      <button class="chip-btn fx-chip" id="r-fx"><svg class="i sm"><use href="#ic-sparkle"/></svg>Efectos</button>
       <button class="chip-btn" id="r-split"><svg class="i sm"><use href="#ic-cut"/></svg>Dividir</button>
       <button class="chip-btn" id="r-dup"><svg class="i sm"><use href="#ic-copy"/></svg>Duplicar</button>
       <button class="chip-btn" id="r-rename"><svg class="i sm"><use href="#ic-edit"/></svg>Nombre</button>
       <button class="chip-btn" id="r-del"><svg class="i sm"><use href="#ic-delete"/></svg>Borrar</button>
       <button class="icon-btn" id="r-close" aria-label="Quitar selección"><svg class="i"><use href="#ic-close"/></svg></button>
     </div>
+    <div id="cutbar" class="cutbar hidden"></div>
     <div class="toolbar">
       <div class="tool-pill">
         <button id="tb-mic" aria-label="Nueva pista de voz"><svg class="i"><use href="#ic-mic"/></svg></button>
@@ -149,6 +151,6 @@
   </defs>
 </svg>
 
-<script type="module" src="js/app.js?v=0.25"></script>
+<script type="module" src="js/app.js?v=0.26"></script>
 </body>
 </html>
