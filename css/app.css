@@ -614,3 +614,15 @@ body.has-mini .lib-scroll { padding-bottom: calc(var(--safe-bottom) + 180px); }
 .cut-actions .chip-btn { flex-direction: row; gap: 6px; font-size: 13px; padding: 8px 14px; background: var(--surface-2); color: var(--text); }
 .cut-actions .chip-btn.primary { background: #fff; color: #000; font-weight: 700; }
 body.cutting .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6px); padding: 9px 14px; }
+
+/* ===== v0.27 · regiones chiquitas (una sílaba): las bolitas ya no tapan la región ===== */
+/* El área para agarrar cada bolita crece solo hacia AFUERA, así el centro de la región sigue sirviendo para moverla */
+.r-knob.l::before { inset: -14px 0 -14px -16px; }
+.r-knob.r::before { inset: -14px -16px -14px 0; }
+/* Si la región es angosta, las bolitas se salen por completo de sus orillas */
+.region.narrow .r-knob.l { left: -26px; }
+.region.narrow .r-knob.r { right: -26px; }
+.region.narrow .r-knob::after { content: ""; position: absolute; top: 50%; height: 2px; margin-top: -1px; width: 8px; background: #fff; }
+.region.narrow .r-knob.l::after { right: -7px; }
+.region.narrow .r-knob.r::after { left: -7px; }
+.region.narrow.selected { z-index: 4; }

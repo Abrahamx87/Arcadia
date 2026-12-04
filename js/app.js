@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.26';
+const VERSION = '0.27';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -371,7 +371,7 @@ function renderStudio() {
     const regions = t.regions.map((r) => {
       const loading = !engine.buffers.has(r.audioId);
       const sel = S.sel.regionId === r.id;
-      return `<div class="region ${sel ? 'selected' : ''} ${loading ? 'loading' : ''}" data-region="${r.id}" data-track="${t.id}"
+      return `<div class="region ${sel ? 'selected' : ''} ${loading ? 'loading' : ''} ${r.length * scale < 90 ? 'narrow' : ''}" data-region="${r.id}" data-track="${t.id}"
         style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(t.color, 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}</div>`;
     }).join('');
     // Como en BandLab: cada pista tiene su fondo del mismo color (oscuro) de lado a lado,
