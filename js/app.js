@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.27';
+const VERSION = '0.28';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -564,6 +564,7 @@ function renderEditBar() {
   $('#editbar').classList.toggle('hidden', !r || !!S.cut);
   $('#cutbar').classList.toggle('hidden', !S.cut);
   document.body.classList.toggle('cutting', !!S.cut);
+  document.body.classList.toggle('editing', !!r);
   if (r) $('#region-label').textContent = r.region.name;
 }
 
@@ -740,7 +741,8 @@ function layoutPlayhead() {
   ph.style.height = Math.max(0, Math.min(30 + Math.max(1, S.project.tracks.length) * ROW_H + 64, wrap.clientHeight) - 12) + 'px';
 }
 function tick() {
-  if (!engine.playing) return;
+  // Solo el estudio usa este ciclo: si ya no hay proyecto abierto (o suena el reproductor de la biblioteca), se detiene.
+  if (!engine.playing || !S.project || player.project) { raf = 0; return; }
   updatePlayhead(true, engine.visualPosition());
   if (S.recording) {
     const rr = $('#rec-region');
@@ -1069,6 +1071,8 @@ $('#tracks').addEventListener('pointerup', endDrag);
 $('#tracks').addEventListener('pointercancel', endDrag);
 
 // ---------- Barra de edición de región ----------
+/** Vibración cortita: confirma con el dedo que el botón sí se picó. */
+function tapFeedback() { try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} }
 $('#r-close').addEventListener('click', () => { S.sel.regionId = null; renderStudio(); });
 $('#r-fx').addEventListener('click', enterCut);
 $('#cutbar').innerHTML = `<div class="cut-head"><b>Marca el pedacito</b><span>Arrastra las orillas amarillas · ej. la sílaba "ca"</span></div>
@@ -1083,12 +1087,22 @@ $('#r-del').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
   commit(() => { f.track.regions = f.track.regions.filter((r) => r !== f.region); });
   S.sel.regionId = null; renderStudio();
+  tapFeedback(); toast('Región borrada · ↶ para deshacer');
 });
 $('#r-dup').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
-  const copy = { ...clone(f.region), id: uid(), start: f.region.start + f.region.length };
+  // La copia va justo después; si ahí ya hay otra región en esa pista, se recorre al primer hueco libre
+  // (antes se encimaba y se escuchaba doble).
+  const len = f.region.length;
+  let start = f.region.start + len;
+  const others = f.track.regions.filter((x) => x !== f.region).sort((a, b) => a.start - b.start);
+  for (const o of others) {
+    if (o.start < start + len - 0.001 && o.start + o.length > start + 0.001) start = o.start + o.length;
+  }
+  const copy = { ...clone(f.region), id: uid(), start };
   commit(() => { f.track.regions.push(copy); });
   S.sel.regionId = copy.id; renderStudio();
+  tapFeedback(); toast(`Copia puesta justo después, en ${fmtTime(copy.start)} · ↶ para deshacer`);
 });
 $('#r-split').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
@@ -1098,6 +1112,7 @@ $('#r-split').addEventListener('click', () => {
   const right = { ...clone(r), id: uid(), start: pos, offset: r.offset + cut, length: r.length - cut };
   commit(() => { r.length = cut; f.track.regions.push(right); });
   S.sel.regionId = right.id; renderStudio();
+  tapFeedback(); toast('Dividida en la línea blanca ✂');
 });
 $('#r-rename').addEventListener('click', async () => {
   const f = findRegion(S.sel.regionId); if (!f) return;

@@ -626,3 +626,18 @@ body.cutting .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6p
 .region.narrow .r-knob.l::after { right: -7px; }
 .region.narrow .r-knob.r::after { left: -7px; }
 .region.narrow.selected { z-index: 4; }
+
+/* ===== v0.28 · barra de edición con botones grandes y separados (no más picar el de al lado) ===== */
+.editbar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) 44px; gap: 6px; padding: 8px; overflow: visible; }
+.editbar .rlabel { grid-column: 1 / -1; padding: 0 4px 2px; font-size: 12px; color: var(--text-2); min-width: 0; }
+.editbar .chip-btn { min-height: 54px; justify-content: center; gap: 4px; padding: 6px 2px; border-radius: 12px; background: #1b1b22; font-size: 12px; color: var(--text); }
+.editbar .chip-btn:active { background: #2e2e38; transform: scale(.96); }
+.editbar .chip-btn svg.sm { width: 22px; height: 22px; }
+.editbar #r-del { color: #ff6b6b; } .editbar #r-del svg { color: #ff6b6b; }
+.editbar #r-close { width: 44px; height: 54px; border-radius: 12px; background: #1b1b22; }
+
+/* Los avisos NUNCA bloquean un toque (antes un aviso encima de «Dividir» se comía el toque) */
+.toast { pointer-events: none; }
+/* Con una región seleccionada, el aviso va arriba para no tapar la barra de edición */
+body.editing .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6px); }
+.editbar #r-fx, .editbar #r-fx svg { color: #ffd166; }
