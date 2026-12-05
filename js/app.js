@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.29';
+const VERSION = '0.30';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1144,18 +1144,17 @@ $('#r-del').addEventListener('click', () => {
 });
 $('#r-dup').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
-  // La copia va justo después; si ahí ya hay otra región en esa pista, se recorre al primer hueco libre
-  // (antes se encimaba y se escuchaba doble).
-  const len = f.region.length;
-  let start = f.region.start + len;
-  const others = f.track.regions.filter((x) => x !== f.region).sort((a, b) => a.start - b.start);
-  for (const o of others) {
-    if (o.start < start + len - 0.001 && o.start + o.length > start + 0.001) start = o.start + o.length;
-  }
-  const copy = { ...clone(f.region), id: uid(), start };
-  commit(() => { f.track.regions.push(copy); });
-  S.sel.regionId = copy.id; renderStudio();
-  tapFeedback(); toast(`Copia puesta justo después, en ${fmtTime(copy.start)} · ↶ para deshacer`);
+  // La copia va JUSTO ABAJO, en el mismo tiempo, en una pista nueva pegada debajo (para dobles, coros, ad-libs).
+  // La pista nueva hereda volumen, paneo y efectos de la original, así la copia suena igual.
+  const src = f.track, p = S.project;
+  const copy = { ...clone(f.region), id: uid() };
+  const nt = { ...makeTrack(p, src.type, `${src.name} · copia`), volume: src.volume, pan: src.pan,
+    effects: (src.effects || []).map((e) => ({ ...clone(e), id: uid() })), regions: [copy] };
+  if (src.mixRole) nt.mixRole = src.mixRole;
+  commit(() => { p.tracks.splice(p.tracks.indexOf(src) + 1, 0, nt); });
+  S.sel = { trackId: nt.id, regionId: copy.id };
+  renderStudio();
+  tapFeedback(); toast('Copia puesta justo abajo, en una pista nueva · ↶ para deshacer');
 });
 $('#r-split').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
