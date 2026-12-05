@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.32';
+const VERSION = '0.33';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1958,6 +1958,15 @@ let importTarget = null;
 function pickFiles(trackId) { importTarget = trackId; $('#file-input').value = ''; $('#file-input').click(); }
 $('#import-btn').addEventListener('click', () => pickFiles(null));
 
+/** ¿Es un video? (MP4, MOV, WebM…) — de esos solo se toma el sonido. */
+const isVideo = (f) => /^video\//.test(f.type) || /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(f.name);
+/** Del video se guarda solo el audio (WAV): ocupa mucho menos que el video y carga más rápido. */
+function audioOnlyBlob(buf) {
+  let peak = 0;
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) { const v = d[i] < 0 ? -d[i] : d[i]; if (v > peak) peak = v; } }
+  return new Blob([peak > 1 ? encodeWavFloat(buf) : encodeWav(buf)], { type: 'audio/wav' }); // si pasa de 0 dB, sin recortarlo
+}
+
 function guessType(name) {
   const n = name.toLowerCase();
   if (/coro|choir|backing|harmon/.test(n)) return 'CHOIR';
@@ -1971,17 +1980,25 @@ function guessType(name) {
 $('#file-input').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   if (!files.length) return;
-  const done = busy(files.length > 1 ? `Importando ${files.length} pistas…` : 'Importando audio…');
+  const vids = files.filter(isVideo).length;
+  const done = busy(files.length > 1 ? `Importando ${files.length} pistas…` : vids ? 'Sacando el audio del video…' : 'Importando audio…');
   const target = importTarget && findTrack(importTarget);
-  const added = [];
+  const added = [], failed = [];
   try {
     for (const file of files) {
       const audioId = uid();
-      const buf = await engine.addBuffer(audioId, await file.arrayBuffer());
-      await store.saveAudio(audioId, file, file.name);
+      const video = isVideo(file);
+      let buf;
+      try { buf = await engine.addBuffer(audioId, await file.arrayBuffer()); }
+      catch (err) { console.error(err); failed.push(file.name); continue; }
+      if (video) {
+        const name = file.name.replace(/\.[^.]+$/, '') + '.wav';
+        await store.saveAudio(audioId, audioOnlyBlob(buf), name);
+      } else await store.saveAudio(audioId, file, file.name);
       const name = file.name.replace(/\.[^.]+$/, '');
       added.push({ name, audioId, length: buf.duration });
     }
+    if (!added.length) throw new Error('nada');
     commit((p) => {
       added.forEach((a, i) => {
         const region = { id: uid(), name: a.name, audioId: a.audioId, start: target ? engine.position : 0, offset: 0, length: a.length };
@@ -1991,10 +2008,11 @@ $('#file-input').addEventListener('change', async (e) => {
         p.tracks.push(t);
       });
     });
-    toast(added.length > 1 ? `${added.length} pistas importadas ✨` : 'Audio importado ✨');
+    if (failed.length) toast(`Listo ${added.length} ✨ · No se pudo leer: ${failed.join(', ')}`);
+    else toast(added.length > 1 ? `${added.length} pistas importadas ✨` : vids ? 'Audio sacado del video ✨' : 'Audio importado ✨');
   } catch (err) {
     console.error(err);
-    toast('No se pudo leer ese archivo de audio');
+    toast(vids ? 'No se pudo sacar el audio: ¿el video tiene sonido?' : 'No se pudo leer ese archivo de audio');
   } finally {
     done();
   }

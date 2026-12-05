@@ -118,7 +118,8 @@ export class Engine {
 
   decode(arrayBuffer) {
     const ctx = this.ensure();
-    return new Promise((res, rej) => ctx.decodeAudioData(arrayBuffer, res, rej));
+    // Solo la forma de promesa: con callbacks + promesa, un archivo malo dejaba un error suelto en la consola.
+    return ctx.decodeAudioData(arrayBuffer);
   }
 
   /** Guarda un audio ya hecho (por ejemplo, uno con un efecto de corte aplicado). */
