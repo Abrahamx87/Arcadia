@@ -641,3 +641,23 @@ body.cutting .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6p
 /* Con una región seleccionada, el aviso va arriba para no tapar la barra de edición */
 body.editing .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6px); }
 .editbar #r-fx, .editbar #r-fx svg { color: #ffd166; }
+
+/* ===== v0.32 · Ganancia por región y mover regiones entre pistas ===== */
+.editbar { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.editbar .rlabel { padding-right: 46px; position: relative; }
+.editbar #r-close { position: absolute; top: 4px; right: 8px; width: 36px; height: 30px; border-radius: 10px; }
+.editbar { position: relative; }
+.editbar .chip-btn { font-size: 11.5px; }
+.gainbar { margin: 0 10px 6px; padding: 12px 14px 10px; border-radius: 14px; background: #111116; }
+.gain-top { display: flex; align-items: center; justify-content: space-between; }
+.gain-top b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.gain-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #1f1f27; color: #fff; }
+.gain-icon.ok { background: #34d399; color: #000; }
+#gain-range { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 4px; margin: 16px 0 12px; background: #2a2a33; touch-action: none; }
+#gain-range::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.gain-foot { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--text-2); }
+.gain-reset { font-size: 13px; color: #34d399; padding: 6px 4px; }
+#tracks { position: relative; }
+.track-row.drag-src { position: relative; z-index: 6; }
+.region.dragging { box-shadow: 0 8px 24px rgba(0,0,0,.55); transition: transform .08s ease-out; }
+#drag-band { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.07); border-inline: 1px solid rgba(255,255,255,.18); pointer-events: none; z-index: 5; }

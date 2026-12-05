@@ -293,6 +293,7 @@ export class Engine {
         src.connect(g).connect(chain.input);
         src.start(exactTime(when, ctx.sampleRate), exactTime(offset, buf.sampleRate), Math.min(dur, buf.duration - offset));
         this.sources.push(src);
+        (this.regionGains ||= new Map()).set(r.id, [...(this.regionGains.get(r.id) || []), g]);
       });
     });
     if (this.metronome) this.startMetronome(from, t0);
@@ -304,7 +305,15 @@ export class Engine {
     clearInterval(this.metroTimer);
   }
 
+  /** Cambia el volumen de una región mientras suena (para la Ganancia en vivo). */
+  setRegionGain(regionId, gain) {
+    const list = this.regionGains && this.regionGains.get(regionId);
+    if (!list || !this.ctx) return;
+    list.forEach((g) => g.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01));
+  }
+
   stop() {
+    this.regionGains = new Map();
     // Se pausa justo en lo último que se escuchó (no en lo que apenas iba a salir por la bocina).
     const pos = this.visualPosition();
     this.stopSources();

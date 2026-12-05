@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.31';
+const VERSION = '0.32';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -575,6 +575,9 @@ function fixCut() {
 function renderEditBar() {
   fixCut();
   const r = findRegion(S.sel.regionId);
+  if (S.gainEdit && (!r || r.region.id !== S.gainEdit.regionId)) S.gainEdit = null;
+  $('#gainbar').classList.toggle('hidden', !S.gainEdit);
+  if (S.gainEdit) { $('#editbar').classList.add('hidden'); $('#cutbar').classList.add('hidden'); paintGain(); return; }
   if (S.cut && (!r || r.region.id !== S.cut.regionId)) S.cut = null;
   if (S.cut && r) { S.cut.trackId = r.track.id; S.cut.absA = r.region.start + S.cut.a; S.cut.absB = r.region.start + S.cut.b; }
   $('#editbar').classList.toggle('hidden', !r || !!S.cut);
@@ -816,6 +819,7 @@ function startPlayback() {
   playBase = $('#timeline').scrollLeft;
   engine.play(S.project, engine.position);
   $('#play-icon').setAttribute('href', '#ic-pause');
+  if (S.gainEdit) gainPlayIcon();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(tick);
 }
@@ -823,6 +827,7 @@ function stopPlayback() {
   const pos = engine.stop();
   settleScroll(pos);
   $('#play-icon').setAttribute('href', '#ic-play');
+  if (S.gainEdit) gainPlayIcon();
   cancelAnimationFrame(raf);
   updatePlayhead();
 }
@@ -1095,22 +1100,47 @@ $('#tracks').addEventListener('pointerdown', (e) => {
   if (!el) return;
   const found = findRegion(el.dataset.region);
   if (!found) return;
-  drag = { el, region: found.region, x0: e.clientX, start0: found.region.start, moved: false, newStart: found.region.start };
+  const rows = [...document.querySelectorAll('#tracks .track-row')];
+  const srcRow = el.closest('.track-row');
+  drag = { el, region: found.region, track: found.track, x0: e.clientX, y0: e.clientY, start0: found.region.start, moved: false,
+    newStart: found.region.start, rows, srcRow, srcTop: srcRow.getBoundingClientRect().top, target: found.track };
   el.setPointerCapture(e.pointerId);
 });
 $('#tracks').addEventListener('pointermove', (e) => {
   if (cutDrag) return moveCutDrag(e);
   if (trim) return moveTrim(e);
   if (!drag) return;
-  const dx = e.clientX - drag.x0;
-  if (!drag.moved && Math.abs(dx) < 5) return;
-  drag.moved = true;
-  drag.el.classList.add('dragging');
+  const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+  if (!drag.moved && Math.abs(dx) < 5 && Math.abs(dy) < 12) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.el.classList.add('dragging');
+    drag.srcRow.classList.add('drag-src');      // la región se dibuja encima de las demás pistas
+    showDragBand(drag);
+  }
   let s = Math.max(0, drag.start0 + dx / pps());
   if (S.settings.snap) { const beat = 60 / S.project.bpm; s = Math.round(s / beat) * beat; }
   drag.newStart = s;
   drag.el.style.left = s * pps() + 'px';
+  // Arriba/abajo: la región brinca a la pista que tenga el dedo encima (como BandLab)
+  const row = drag.rows.find((r) => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; })
+    || (dy < 0 ? drag.rows[0] : drag.rows[drag.rows.length - 1]);
+  const tid = row.querySelector('[data-lane]')?.dataset.lane;
+  drag.target = S.project.tracks.find((t) => t.id === tid) || drag.track;
+  drag.el.style.transform = `translateY(${row.getBoundingClientRect().top - drag.srcTop}px)`;
+  showDragBand(drag);
 });
+/** Franja que marca, en todas las pistas, el tiempo que ocupa la región mientras la arrastras. */
+function showDragBand(d) {
+  let band = document.getElementById('drag-band');
+  if (!band) { band = document.createElement('div'); band.id = 'drag-band'; }
+  const lane = d.srcRow.querySelector('[data-lane]');
+  if (band.parentElement !== lane.parentElement.parentElement) $('#tracks').appendChild(band);
+  const lb = lane.getBoundingClientRect(), tb = $('#tracks').getBoundingClientRect();
+  band.style.left = (lb.left - tb.left + d.newStart * pps()) + 'px';
+  band.style.width = Math.max(2, d.region.length * pps()) + 'px';
+}
+function hideDragBand() { document.getElementById('drag-band')?.remove(); }
 const endDrag = () => {
   if (cutDrag) return endCutDrag();
   if (trim) return endTrim();
@@ -1118,7 +1148,26 @@ const endDrag = () => {
   const d = drag;
   setTimeout(() => { drag = null; }, 0);
   d.el.classList.remove('dragging');
-  if (d.moved && d.newStart !== d.start0) commit(() => { d.region.start = d.newStart; });
+  d.srcRow.classList.remove('drag-src');
+  d.el.style.transform = '';
+  hideDragBand();
+  if (!d.moved) return;
+  if (d.target && d.target !== d.track) {
+    // Pasó a otra pista: ocupa su lugar ahí (si había audio en ese tiempo, lo reemplaza)
+    commit(() => {
+      d.track.regions = d.track.regions.filter((x) => x !== d.region);
+      d.region.start = d.newStart;
+      d.target.regions = [...clearRange(d.target.regions, d.newStart, d.newStart + d.region.length), d.region];
+    });
+    S.sel.trackId = d.target.id;
+    renderStudio();
+    tapFeedback();
+    toast(`Movida a «${d.target.name}» · ↶ para deshacer`);
+  } else if (d.newStart !== d.start0) commit(() => {
+    // En la misma pista también se pone encima: lo que tape se recorta (como BandLab), así nunca suenan dos cosas encimadas
+    d.region.start = d.newStart;
+    d.track.regions = clearRange(d.track.regions, d.newStart, d.newStart + d.region.length, d.region);
+  });
 };
 $('#tracks').addEventListener('pointerup', endDrag);
 $('#tracks').addEventListener('pointercancel', endDrag);
@@ -1128,6 +1177,67 @@ $('#tracks').addEventListener('pointercancel', endDrag);
 function tapFeedback() { try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} }
 $('#r-close').addEventListener('click', () => { S.sel.regionId = null; renderStudio(); });
 $('#r-fx').addEventListener('click', enterCut);
+
+// ---------- Ganancia de una región (como BandLab): sube o baja el volumen solo de ese pedazo ----------
+const GAIN_MIN = -30, GAIN_MAX = 15;
+const toDb = (g) => (g > 0 ? 20 * Math.log10(g) : GAIN_MIN);
+const fromDb = (db) => Math.pow(10, db / 20);
+function paintGain() {
+  const f = findRegion(S.gainEdit.regionId); if (!f) return;
+  const db = toDb(f.region.gain ?? 1);
+  const inp = $('#gain-range');
+  inp.value = db.toFixed(1);
+  $('#gain-db').textContent = `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`;
+  const pct = ((db - GAIN_MIN) / (GAIN_MAX - GAIN_MIN)) * 100;
+  inp.style.background = `linear-gradient(90deg, #34d399 ${pct}%, #2a2a33 ${pct}%)`;
+  gainPlayIcon();
+}
+function redrawRegion(id) {
+  document.querySelectorAll(`[data-region="${id}"] canvas`).forEach((c) => { if (c.width > 1) drawTile(c); });
+}
+$('#r-gain').addEventListener('click', () => {
+  const f = findRegion(S.sel.regionId); if (!f) return;
+  S.gainEdit = { regionId: f.region.id, orig: f.region.gain ?? 1 };
+  renderEditBar();
+});
+let gainRaf = 0;
+$('#gain-range').addEventListener('input', (e) => {
+  const f = findRegion(S.gainEdit?.regionId); if (!f) return;
+  let db = parseFloat(e.target.value);
+  if (Math.abs(db) < 0.35) db = 0;                       // se "pega" en 0 dB para regresar fácil al volumen original
+  f.region.gain = fromDb(db);
+  engine.setRegionGain(f.region.id, f.region.gain);       // se oye al momento si está sonando
+  paintGain();
+  if (!gainRaf) gainRaf = requestAnimationFrame(() => { gainRaf = 0; redrawRegion(f.region.id); }); // la onda crece/se achica en vivo
+});
+function closeGain(save) {
+  const ge = S.gainEdit; if (!ge) return;
+  const f = findRegion(ge.regionId);
+  S.gainEdit = null;
+  if (f) {
+    const now = f.region.gain ?? 1;
+    f.region.gain = ge.orig;
+    if (save && Math.abs(now - ge.orig) > 1e-6) commit(() => { f.region.gain = now; });
+    else { engine.setRegionGain(f.region.id, ge.orig); renderStudio(); }
+  } else renderStudio();
+}
+$('#gain-ok').addEventListener('click', () => { closeGain(true); tapFeedback(); });
+$('#gain-reset').addEventListener('click', () => {
+  const f = findRegion(S.gainEdit?.regionId); if (!f) return;
+  f.region.gain = 1; engine.setRegionGain(f.region.id, 1); paintGain(); redrawRegion(f.region.id);
+});
+$('#gain-play').addEventListener('click', () => {
+  const f = findRegion(S.gainEdit?.regionId); if (!f) return;
+  if (engine.playing) { stopPlayback(); gainPlayIcon(); return; }
+  const pos = engine.position;
+  if (pos < f.region.start || pos > f.region.start + f.region.length - 0.05) engine.startPos = f.region.start;
+  startPlayback();
+  gainPlayIcon();
+});
+function gainPlayIcon() {
+  $('#gain-play').setAttribute('aria-label', engine.playing ? 'Pausar' : 'Escuchar');
+  $('#gain-play').innerHTML = `<svg class="i sm"><use href="#${engine.playing ? 'ic-pause' : 'ic-play'}"/></svg>`;
+}
 $('#cutbar').innerHTML = `<div class="cut-head"><b>Marca el pedacito</b><span>Arrastra las orillas amarillas · ej. la sílaba "ca"</span></div>
   <div class="cut-fx">${CUT_FX.map((x) => `<button class="cut-btn" data-cfx="${x.id}"><b>${x.name}</b><small>${x.hint}</small></button>`).join('')}</div>
   <div class="cut-actions"><button class="chip-btn" id="cut-play">${icon('ic-play', 'sm')}Escuchar</button><button class="chip-btn primary" id="cut-done">Listo</button></div>`;
@@ -1142,6 +1252,18 @@ $('#r-del').addEventListener('click', () => {
   S.sel.regionId = null; renderStudio();
   tapFeedback(); toast('Región borrada · ↶ para deshacer');
 });
+/** Deja libre el tiempo [T0, T1] en una pista: lo que había ahí se recorta (lo de antes y lo de después se queda). */
+function clearRange(regions, T0, T1, keep) {
+  const out = [];
+  for (const x of regions) {
+    if (x === keep) { out.push(x); continue; }
+    const end = x.start + x.length;
+    if (end <= T0 + 1e-6 || x.start >= T1 - 1e-6) { out.push(x); continue; }
+    if (x.start < T0 - 1e-6) out.push({ ...clone(x), length: T0 - x.start });
+    if (end > T1 + 1e-6) out.push({ ...clone(x), id: uid(), start: T1, offset: x.offset + (T1 - x.start), length: end - T1 });
+  }
+  return out;
+}
 $('#r-dup').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
   // La copia va JUSTO ABAJO: en la pista de abajo, en el mismo tiempo exacto. Si ahí ya había audio,
@@ -1159,15 +1281,7 @@ $('#r-dup').addEventListener('click', () => {
         effects: (src.effects || []).map((e) => ({ ...clone(e), id: uid() })), regions: [] };
       p.tracks.push(below); created = true;
     }
-    const out = [];
-    for (const x of below.regions) {
-      const end = x.start + x.length;
-      if (end <= T0 + 1e-6 || x.start >= T1 - 1e-6) { out.push(x); continue; }
-      if (x.start < T0 - 1e-6) out.push({ ...clone(x), length: T0 - x.start });
-      if (end > T1 + 1e-6) out.push({ ...clone(x), id: uid(), start: T1, offset: x.offset + (T1 - x.start), length: end - T1 });
-    }
-    out.push(copy);
-    below.regions = out;
+    below.regions = [...clearRange(below.regions, T0, T1), copy];
   });
   S.sel = { trackId: below.id, regionId: copy.id };
   renderStudio();
