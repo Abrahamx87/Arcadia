@@ -115,7 +115,7 @@ function tapestop(chans, a, b, sr) {
  *  se alarga hacia atrás (pre) para que el efecto quede completo. */
 async function swell(chans, a, b, sr, bpm) {
   const beat = 60 / (bpm || 95);
-  const swellSec = Math.min(2.2, Math.max(0.8, beat * 2));       // ~2 tiempos del beat
+  const swellSec = Math.min(2.2, Math.max(0.8, beat * 2));       // ~2 tiempos del beat (igual que swellSeconds en app.js)
   const S = Math.round(swellSec * sr);
   const ch = chans.length;
   const segLen = b - a;

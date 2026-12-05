@@ -137,7 +137,15 @@ function delay(ctx) {
   const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 5000;
   input.connect(output);
   input.connect(d); d.connect(tone).connect(fb).connect(d); d.connect(wet).connect(output);
-  return { input, output, set(p) { d.delayTime.value = p.time / 1000; fb.gain.value = p.feedback / 100; wet.gain.value = p.mix / 100; } };
+  // "A tiempo": el eco cae justo en el beat de la canción (antes era en milisegundos fijos y se iba de tiempo).
+  // Los delays guardados antes de esto (sin "sync") se quedan en Libre para no cambiar cómo suenan.
+  const BEATS = { '1/2': 2, '1/4': 1, '1/8d': 0.75, '1/8': 0.5, '1/16': 0.25 };
+  return { input, output, set(p) {
+    const beats = BEATS[p.sync];
+    const t = beats && p.bpm ? (beats * 60) / p.bpm : p.time / 1000;
+    d.delayTime.value = Math.min(2, Math.max(0.005, t));
+    fb.gain.value = p.feedback / 100; wet.gain.value = p.mix / 100;
+  } };
 }
 
 // ---------- Shimmer: eco angelical ----------
@@ -223,7 +231,8 @@ export const EFFECTS = {
   delay: {
     label: 'Delay', sub: 'Eco', build: delay,
     params: [
-      { key: 'time', label: 'Tiempo', min: 20, max: 1500, step: 10, unit: 'ms', def: 320 },
+      { key: 'sync', label: 'A tiempo con el beat', options: { '1/4': '1/4 (cada tiempo)', '1/8d': '1/8 con puntillo', '1/8': '1/8 (medio tiempo)', '1/16': '1/16', '1/2': '1/2 (dos tiempos)', free: 'Libre (usa los ms)' }, def: '1/4' },
+      { key: 'time', label: 'Tiempo (solo en Libre)', min: 20, max: 1500, step: 10, unit: 'ms', def: 320 },
       { key: 'feedback', label: 'Repeticiones', min: 0, max: 90, step: 1, unit: '%', def: 30 },
       { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, unit: '%', def: 25 },
     ],

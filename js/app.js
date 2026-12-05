@@ -3,7 +3,7 @@ import { makeMp4, videoSupported } from './video.js';
 import { createPlayer } from './player.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
-import { Engine, projectEnd, DEMO, encodeWav } from './engine.js';
+import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.28';
+const VERSION = '0.29';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -353,6 +353,7 @@ const tint = (hex, a) => { const [r, g, b] = hexRgb(hex); return `rgba(${r},${g}
 const fxLabel = (t) => ((t.effects || []).length ? `<i>Fx</i> ${esc(t.presetName || 'Personalizado')}` : '+<i>Fx</i>');
 
 function renderStudio() {
+  fixCut();
   const p = S.project; if (!p) return;
   const scale = pps();
   const total = timelineLength();
@@ -558,9 +559,24 @@ function drawRuler(p, width, scale) {
   }
 }
 
+/** Si al deshacer/rehacer la región del pedacito cambió, el modo pedacito se queda en la región que ahora
+ *  ocupe ese mismo momento de la pista (no te saca a la mitad del trabajo). */
+function fixCut() {
+  if (!S.cut || !S.cut.trackId || !S.project) return;
+  const cur = findRegion(S.cut.regionId);
+  const inside = cur && S.cut.absA >= cur.region.start - 1e-6 && S.cut.absA < cur.region.start + cur.region.length;
+  if (inside) return;
+  const t = S.project.tracks.find((x) => x.id === S.cut.trackId);
+  const hit = t && t.regions.find((x) => S.cut.absA >= x.start - 1e-6 && S.cut.absA < x.start + x.length);
+  if (!hit) return;
+  S.sel.regionId = hit.id;
+  S.cut = { ...S.cut, regionId: hit.id, a: S.cut.absA - hit.start, b: Math.min(hit.length, S.cut.absB - hit.start) };
+}
 function renderEditBar() {
+  fixCut();
   const r = findRegion(S.sel.regionId);
   if (S.cut && (!r || r.region.id !== S.cut.regionId)) S.cut = null;
+  if (S.cut && r) { S.cut.trackId = r.track.id; S.cut.absA = r.region.start + S.cut.a; S.cut.absB = r.region.start + S.cut.b; }
   $('#editbar').classList.toggle('hidden', !r || !!S.cut);
   $('#cutbar').classList.toggle('hidden', !S.cut);
   document.body.classList.toggle('cutting', !!S.cut);
@@ -607,6 +623,7 @@ function moveCutDrag(e) {
   else if (d.kind === 'r') b = clamp(b + dt, a + MIN, d.len);
   else { const w = b - a; a = clamp(a + dt, 0, d.len - w); b = a + w; }
   S.cut.a = a; S.cut.b = b;
+  const fr = findRegion(S.cut.regionId); if (fr) { S.cut.absA = fr.region.start + a; S.cut.absB = fr.region.start + b; }
   d.el.style.left = a * pps() + 'px';
   d.el.style.width = Math.max(2, (b - a) * pps()) + 'px';
   d.el.querySelector('.cut-len').textContent = Math.round((b - a) * 1000) + ' ms';
@@ -625,41 +642,77 @@ function previewCut() {
   previewCut.t = setTimeout(() => { if (engine.playing) stopPlayback(); }, (until - from) * 1000 + 150);
 }
 
+/**
+ * Aplica un efecto de corte "en su lugar" (como "bounce in place" de los estudios):
+ *  1. Se toma solo la ventanita de tiempo que el efecto necesita (la sílaba, y para el reverb al revés
+ *     también el espacio antes de ella), mezclando lo que suene ahí en esa pista.
+ *  2. Se le aplica el efecto y se guarda como un audio chiquito (un "parche").
+ *  3. Las regiones de la pista se cortan justo en las orillas de la ventana y el parche entra en medio.
+ * Así: el resto de la pista queda EXACTAMENTE igual y en su lugar, el audio original no se toca (se puede
+ * seguir recortando/estirando), deshacer funciona, y cada efecto pesa poquito.
+ */
 async function applyCut(kind) {
   const f = findRegion(S.cut.regionId); if (!f) return;
   if (engine.playing) stopPlayback();
-  const r = f.region, fx = CUT_FX.find((x) => x.id === kind);
+  const track = f.track, fx = CUT_FX.find((x) => x.id === kind);
+  const A = f.region.start + S.cut.a, B = f.region.start + S.cut.b;   // la sílaba, en tiempo de la canción
   const done = busy(`Aplicando ${fx.name}…`);
   try {
-    const src = await engine.getBuffer(r.audioId);
-    const sr = src.sampleRate;
-    const o = Math.round(r.offset * sr), n = Math.max(1, Math.round(r.length * sr));
-    const chans = [];
-    for (let c = 0; c < src.numberOfChannels; c++) {
-      const out = new Float32Array(n);
-      out.set(src.getChannelData(c).subarray(o, Math.min(src.length, o + n)));
-      chans.push(out);
+    const first = await engine.getBuffer(f.region.audioId);
+    const sr = first.sampleRate;
+    const before = kind === 'swell' ? swellSeconds(S.project.bpm) : 0;
+    const T0 = Math.max(0, A - before), T1 = B;
+    const n = Math.max(1, Math.round((T1 - T0) * sr));
+    const chCount = Math.max(1, ...await Promise.all(track.regions.map(async (r) => (await engine.getBuffer(r.audioId)).numberOfChannels)));
+    const chans = Array.from({ length: chCount }, () => new Float32Array(n));
+    // 1) mezcla de todo lo que suena en esa ventana de la pista
+    const hit = track.regions.filter((r) => r.start < T1 - 1e-6 && r.start + r.length > T0 + 1e-6);
+    for (const r of hit) {
+      const buf = await engine.getBuffer(r.audioId);
+      if (buf.sampleRate !== sr) throw new Error('frecuencias distintas');
+      const from = Math.max(T0, r.start), to = Math.min(T1, r.start + r.length);
+      const dst = Math.round((from - T0) * sr), len = Math.min(n - dst, Math.round((to - from) * sr));
+      const srcAt = Math.round((r.offset + (from - r.start)) * sr);
+      const g = r.gain ?? 1;
+      for (let c = 0; c < chCount; c++) {
+        const d = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1));
+        const o = chans[c];
+        for (let i = 0; i < len && srcAt + i < d.length; i++) o[dst + i] += d[srcAt + i] * g;
+      }
     }
-    const res = await applyCutFx(kind, chans, sr, Math.round(S.cut.a * sr), Math.round(S.cut.b * sr), S.project.bpm);
-    // Si el efecto necesita espacio antes (reverb al revés) y la canción empieza ahí, se recorta lo que no cabe
-    let pre = res.pre, cutFront = 0;
-    if (pre / sr > r.start) { cutFront = Math.round((pre / sr - r.start) * sr); pre -= cutFront; }
-    const len = res.chans[0].length - cutFront;
-    const buf = new AudioBuffer({ length: len, numberOfChannels: res.chans.length, sampleRate: sr });
-    res.chans.forEach((ch, c) => buf.copyToChannel(cutFront ? ch.subarray(cutFront) : ch, c));
+    // 2) el efecto, sobre la ventana
+    const res = await applyCutFx(kind, chans, sr, Math.round((A - T0) * sr), Math.round((B - T0) * sr), S.project.bpm);
+    // Si el reverb al revés quería empezar antes del segundo 0 de la canción, esa parte no cabe: se quita
+    const P = res.pre || 0;
+    const patch = new AudioBuffer({ length: res.chans[0].length - P, numberOfChannels: chCount, sampleRate: sr });
+    res.chans.forEach((ch, c) => patch.copyToChannel(P ? ch.subarray(P) : ch, c));
     const id = uid();
-    engine.registerBuffer(id, buf);
-    await store.saveAudio(id, encodeWav(buf), r.name);
-    const shift = pre / sr;
-    commit(() => { r.audioId = id; r.offset = 0; r.start -= shift; r.length = buf.duration; });
-    S.cut.a += shift; S.cut.b += shift;
+    engine.registerBuffer(id, patch);
+    await store.saveAudio(id, encodeWavFloat(patch), `${f.region.name} · ${fx.name}`);
+    // 3) cortar las regiones en las orillas y meter el parche en medio
+    const patchRegion = { id: uid(), name: `${f.region.name} · ${fx.name}`, audioId: id, start: T0, offset: 0, length: patch.duration };
+    commit(() => {
+      const out = [];
+      for (const r of track.regions) {
+        const end = r.start + r.length;
+        if (end <= T0 + 1e-6 || r.start >= T1 - 1e-6) { out.push(r); continue; }
+        if (r.start < T0 - 1e-6) out.push({ ...clone(r), length: T0 - r.start });            // pedazo de antes (misma id)
+        if (end > T1 + 1e-6) out.push({ ...clone(r), id: uid(), start: T1, offset: r.offset + (T1 - r.start), length: end - T1 }); // pedazo de después
+      }
+      out.push(patchRegion);
+      track.regions = out;
+    });
+    S.sel.regionId = patchRegion.id;
+    S.cut = { regionId: patchRegion.id, a: A - T0, b: B - T0 };
     done();
     renderStudio();
+    tapFeedback();
     toast(`${fx.name} listo ✨ · ↶ para deshacer`);
   } catch (err) {
     console.error(err); done(); toast('No se pudo aplicar el efecto');
   }
 }
+function swellSeconds(bpm) { const beat = 60 / (bpm || 95); return Math.min(2.2, Math.max(0.8, beat * 2)); }
 
 function findRegion(id) {
   if (!id || !S.project) return null;
@@ -2170,6 +2223,7 @@ window.addEventListener('pagehide', () => { if (S.project) store.saveProject(S.p
 // =====================================================================
 // ---------- Reproductor (la pantalla "Reproduciendo" de Opsound) ----------
 const COVER_PREFIX = 'cover:';
+if (/[?&]debug\b/.test(location.search)) window.__arcadia = { S: () => S, engine, store, render: () => renderStudio() };
 const player = createPlayer({
   engine, projectEnd, toast, esc, openSheet, closeSheet, sheetHead,
   projects: () => S.projects,

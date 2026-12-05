@@ -135,6 +135,7 @@ export class Engine {
   }
 
   async loadProject(project) {
+    this.bpm = project.bpm;
     const ids = new Set();
     project.tracks.forEach((t) => t.regions.forEach((r) => ids.add(r.audioId)));
     await Promise.all([...ids].map((id) => this.getBuffer(id).catch(() => null)));
@@ -184,7 +185,7 @@ export class Engine {
     (track.effects || []).forEach((e) => {
       if (!e.enabled || !EFFECTS[e.type]) return;
       const node = e.type === 'reverb' ? this.reverbSend(chain) : EFFECTS[e.type].build(ctx);
-      node.set(e.params);
+      node.set({ ...e.params, bpm: this.bpm });
       last.connect(node.input);
       last = node.output;
       chain.fx.push({ id: e.id, node });
@@ -196,6 +197,7 @@ export class Engine {
   /** Aplica volumen, paneo, mute/solo y efectos sin cortar la reproducción. */
   syncMix(project) {
     if (!this.ctx) return;
+    this.bpm = project.bpm;
     const anySolo = project.tracks.some((t) => t.solo);
     const now = this.ctx.currentTime;
     project.tracks.forEach((t) => {
@@ -208,7 +210,7 @@ export class Engine {
         this.wireEffects(this.ctx, chain, t);
       } else {
         const enabled = (t.effects || []).filter((e) => e.enabled && EFFECTS[e.type]);
-        enabled.forEach((e, i) => chain.fx[i] && chain.fx[i].node.set(e.params));
+        enabled.forEach((e, i) => chain.fx[i] && chain.fx[i].node.set({ ...e.params, bpm: this.bpm }));
       }
     });
     // Pistas borradas
@@ -236,6 +238,9 @@ export class Engine {
     if (ts && ts.performanceTime > 0 && ts.contextTime > 0) {
       ctxTime = Math.min(ctxTime, ts.contextTime + (now - ts.performanceTime) / 1000);
     }
+    // El master tiene 2 compresores (masterización + protección): cada uno atrasa el sonido 6 ms.
+    // La línea blanca se atrasa lo mismo para ir EXACTO con lo que se oye.
+    ctxTime -= MASTER_LATENCY;
     ctxTime -= (this.syncMs || 0) / 1000;
     const audio = this.startPos + (ctxTime - this.startCtxTime);
     // En vivo: la línea no avanza hasta que de verdad empieza a sonar (son milisegundos),
@@ -267,13 +272,17 @@ export class Engine {
     this.playing = true;
     project.tracks.forEach((t) => {
       const chain = this.chains.get(t.id);
+      const lat = trackLatency(t);
       t.regions.forEach((r) => {
         const buf = this.buffers.get(r.audioId);
         if (!buf) return;
         const end = r.start + r.length;
         if (end <= from) return;
-        const skip = Math.max(0, from - r.start);
-        const when = t0 + Math.max(0, r.start - from);
+        // Compensación: si los efectos de la pista atrasan el sonido (el compresor ~6 ms), la pista arranca
+        // ese tantito antes para que salga EXACTO con las demás.
+        const ideal = t0 + (r.start - from) - lat;
+        const skip = Math.max(0, t0 - ideal);
+        const when = ideal + skip;
         const offset = r.offset + skip;
         const dur = r.length - skip;
         if (dur <= 0 || offset >= buf.duration) return;
@@ -282,7 +291,7 @@ export class Engine {
         const g = ctx.createGain();
         g.gain.value = r.gain ?? 1;
         src.connect(g).connect(chain.input);
-        src.start(when, offset, Math.min(dur, buf.duration - offset));
+        src.start(exactTime(when, ctx.sampleRate), exactTime(offset, buf.sampleRate), Math.min(dur, buf.duration - offset));
         this.sources.push(src);
       });
     });
@@ -428,7 +437,9 @@ export class Engine {
         src.buffer = buf;
         const g = ctx.createGain(); g.gain.value = r.gain ?? 1;
         src.connect(g).connect(chain.input);
-        src.start(r.start, r.offset, Math.min(r.length, buf.duration - r.offset));
+        const lat = trackLatency(t);
+        const skip = Math.max(0, lat - r.start);   // compensación del compresor (ver play)
+        src.start(exactTime(r.start - lat + skip, rate), exactTime(r.offset + skip, buf.sampleRate), Math.min(r.length - skip, buf.duration - r.offset - skip));
       });
     });
     return ctx.startRendering();
@@ -483,6 +494,37 @@ function computePeaks(buf) {
 }
 
 // ---------- WAV ----------
+/** WAV de 32 bits flotante: guarda el audio EXACTO (sin redondear ni recortar lo que pase de 0 dB). */
+/**
+ * Tiempo exacto en muestras: 8.03 s en una computadora es 8.0300000000003 y el audio arrancaba UNA muestra
+ * tarde. En un corte (dividir, efectos) eso deja un microsalto que se puede oír como clic. Se redondea a la
+ * muestra exacta y se adelanta un pelito para que el motor no la brinque.
+ */
+/** Si el tiempo cae (casi) justo en una muestra, se deja EXACTO en esa muestra (evita que por decimales
+ *  de la computadora un corte arranque una muestra tarde y haga clic). Si no, se deja como está. */
+/** Cuánto atrasan el sonido los efectos de una pista (el compresor del navegador mira 6 ms adelante). */
+export const MASTER_LATENCY = 0.012;
+export function trackLatency(track) {
+  return (track.effects || []).filter((e) => e.enabled && e.type === 'compressor').length * 0.006;
+}
+
+export function exactTime(t, rate) { const x = t * rate, r = Math.round(x); return Math.abs(x - r) < 1e-6 ? r / rate : t; }
+
+export function encodeWavFloat(buf) {
+  const ch = buf.numberOfChannels, rate = buf.sampleRate, len = buf.length;
+  const bytes = 44 + len * ch * 4;
+  const view = new DataView(new ArrayBuffer(bytes));
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, bytes - 8, true); str(8, 'WAVE');
+  str(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 3, true); view.setUint16(22, ch, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * ch * 4, true); view.setUint16(32, ch * 4, true); view.setUint16(34, 32, true);
+  str(36, 'data'); view.setUint32(40, len * ch * 4, true);
+  const data = []; for (let c = 0; c < ch; c++) data.push(buf.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < len; i++) for (let c = 0; c < ch; c++) { view.setFloat32(o, data[c][i], true); o += 4; }
+  return new Blob([view], { type: 'audio/wav' });
+}
+
 export function encodeWav(buf) {
   const ch = buf.numberOfChannels, rate = buf.sampleRate, len = buf.length;
   const bytes = 44 + len * ch * 2;
