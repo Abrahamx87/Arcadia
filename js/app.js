@@ -22,7 +22,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.30';
+const VERSION = '0.31';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1144,17 +1144,35 @@ $('#r-del').addEventListener('click', () => {
 });
 $('#r-dup').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
-  // La copia va JUSTO ABAJO, en el mismo tiempo, en una pista nueva pegada debajo (para dobles, coros, ad-libs).
-  // La pista nueva hereda volumen, paneo y efectos de la original, así la copia suena igual.
-  const src = f.track, p = S.project;
-  const copy = { ...clone(f.region), id: uid() };
-  const nt = { ...makeTrack(p, src.type, `${src.name} · copia`), volume: src.volume, pan: src.pan,
-    effects: (src.effects || []).map((e) => ({ ...clone(e), id: uid() })), regions: [copy] };
-  if (src.mixRole) nt.mixRole = src.mixRole;
-  commit(() => { p.tracks.splice(p.tracks.indexOf(src) + 1, 0, nt); });
-  S.sel = { trackId: nt.id, regionId: copy.id };
+  // La copia va JUSTO ABAJO: en la pista de abajo, en el mismo tiempo exacto. Si ahí ya había audio,
+  // la copia lo reemplaza solo en ese pedacito (lo de antes y lo de después se queda igual).
+  // Si es la última pista, se crea una pista nueva debajo con los mismos efectos.
+  const src = f.track, p = S.project, r = f.region;
+  const T0 = r.start, T1 = r.start + r.length;
+  const copy = { ...clone(r), id: uid() };
+  const idx = p.tracks.indexOf(src);
+  let below = p.tracks[idx + 1];
+  let created = false;
+  commit(() => {
+    if (!below) {
+      below = { ...makeTrack(p, src.type, `${src.name} · copia`), volume: src.volume, pan: src.pan,
+        effects: (src.effects || []).map((e) => ({ ...clone(e), id: uid() })), regions: [] };
+      p.tracks.push(below); created = true;
+    }
+    const out = [];
+    for (const x of below.regions) {
+      const end = x.start + x.length;
+      if (end <= T0 + 1e-6 || x.start >= T1 - 1e-6) { out.push(x); continue; }
+      if (x.start < T0 - 1e-6) out.push({ ...clone(x), length: T0 - x.start });
+      if (end > T1 + 1e-6) out.push({ ...clone(x), id: uid(), start: T1, offset: x.offset + (T1 - x.start), length: end - T1 });
+    }
+    out.push(copy);
+    below.regions = out;
+  });
+  S.sel = { trackId: below.id, regionId: copy.id };
   renderStudio();
-  tapFeedback(); toast('Copia puesta justo abajo, en una pista nueva · ↶ para deshacer');
+  tapFeedback();
+  toast(created ? 'Copia puesta justo abajo, en una pista nueva · ↶ para deshacer' : `Copia puesta justo abajo, en «${below.name}» · ↶ para deshacer`);
 });
 $('#r-split').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
