@@ -1,0 +1,101 @@
+# Arma la app de Android (APK) de Arcadia con cada cambio, igual que Opsound.
+# La app revisa sola si hay versión nueva y se actualiza (Respaldo y app › Buscar actualización).
+# Último APK siempre en: https://github.com/Abrahamx87/Arcadia/releases/latest/download/Arcadia.apk
+name: App de Android
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'pruebas/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Versión
+        id: ver
+        run: |
+          V="$(grep -oP "VERSION = '\K[^']+" js/app.js).${{ github.run_number }}"
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          echo "Versión de la app: $V"
+
+      - name: Página dentro de la app
+        run: |
+          mkdir -p cap/www
+          cp -r index.html manifest.webmanifest css js icons img cap/www/
+          cp apk/capacitor.config.json cap/
+
+      - name: Capacitor
+        working-directory: cap
+        run: |
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          npx cap sync android
+          python3 ../apk/preparar.py android "${{ steps.ver.outputs.v }}" "${{ github.run_number }}"
+
+      # Llave de firma fija (secreto ARCADIA_FIRMA = "contraseña:base64"), para actualizar sin desinstalar.
+      - name: Llave de firma
+        id: firma
+        env:
+          FIRMA: ${{ secrets.ARCADIA_FIRMA }}
+        run: |
+          if [ -z "$FIRMA" ]; then
+            echo "::warning::Falta el secreto ARCADIA_FIRMA: solo se revisa que compile, no se publica."
+            echo "ok=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          PASS="${FIRMA%%:*}"
+          echo "::add-mask::$PASS"
+          printf '%s' "${FIRMA#*:}" | base64 -d > "$RUNNER_TEMP/arcadia.p12"
+          echo "ARCADIA_KEYSTORE_FILE=$RUNNER_TEMP/arcadia.p12" >> "$GITHUB_ENV"
+          echo "ARCADIA_KEY_PASS=$PASS" >> "$GITHUB_ENV"
+          echo "ok=si" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar
+        working-directory: cap/android
+        run: |
+          chmod +x gradlew
+          if [ "${{ steps.firma.outputs.ok }}" = "si" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Arcadia.apk"
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Arcadia.apk"
+          fi
+          ls -lh "$GITHUB_WORKSPACE/Arcadia.apk"
+          echo "APK_SHA256=$(sha256sum "$GITHUB_WORKSPACE/Arcadia.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Publicar versión
+        if: steps.firma.outputs.ok == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          {
+            printf '%s\n' "${MSG:-Nueva versión de Arcadia}"
+            echo
+            echo "<!-- version:${{ steps.ver.outputs.v }} -->"
+            echo "<!-- sha256:$APK_SHA256 -->"
+          } > notas.md
+          gh release create "android-${{ github.run_number }}" Arcadia.apk \
+            --title "Arcadia v${{ steps.ver.outputs.v }}" --notes-file notas.md --latest

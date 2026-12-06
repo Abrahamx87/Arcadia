@@ -661,3 +661,11 @@ body.editing .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6p
 .track-row.drag-src { position: relative; z-index: 6; }
 .region.dragging { box-shadow: 0 8px 24px rgba(0,0,0,.55); transition: transform .08s ease-out; }
 #drag-band { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.07); border-inline: 1px solid rgba(255,255,255,.18); pointer-events: none; z-index: 5; }
+
+/* ===== v0.36 · Respaldo y actualizaciones de la app ===== */
+.upd-notes { font-size: 14px; color: var(--text-2); line-height: 1.45; max-height: 38vh; overflow: auto; margin: 6px 0 14px; white-space: normal; }
+.upd-bar { height: 4px; border-radius: 4px; background: #2a2a33; overflow: hidden; margin: 8px 0 6px; }
+.upd-bar i { display: block; height: 100%; background: #34d399; transform: scaleX(0); transform-origin: left; transition: transform .15s linear; }
+.upd-txt { min-height: 18px; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+.upd-go { width: 100%; justify-content: center; height: 48px; font-size: 16px; }
+a.sheet-item { color: inherit; text-decoration: none; }

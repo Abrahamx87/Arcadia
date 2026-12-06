@@ -1,0 +1,6 @@
+{
+  "appId": "com.abraham.arcadia",
+  "appName": "Arcadia",
+  "webDir": "www",
+  "android": { "backgroundColor": "#000000" }
+}

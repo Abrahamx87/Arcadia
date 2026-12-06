@@ -2,6 +2,8 @@
 import { makeMp4, videoSupported } from './video.js';
 import { createPlayer } from './player.js';
 import { createMediaFocus } from './mediafocus.js';
+import * as native from './native.js';
+import { makeBackup, restoreBackup } from './backup.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat } from './engine.js';
@@ -23,7 +25,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.35';
+const VERSION = '0.36';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2174,18 +2176,40 @@ async function exportMp4Flow(imageBlob) {
   }
 }
 
+/** En la app: guarda en Descargas › Arcadia o abre "Compartir" de Android. */
+async function saveOrShare(blob, fileName, type, action) {
+  const done = busy(action === 'save' ? 'Guardando…' : 'Preparando…');
+  try {
+    await native.saveFile(blob, fileName, type, action);
+    if (action === 'save') toast('Guardado en Descargas › Arcadia ✅');
+  } catch (err) {
+    console.error(err);
+    if (!/cancel/i.test(String(err && err.message))) toast('No se pudo guardar el archivo');
+  } finally { done(); }
+}
+/** Descarga normal (Chrome) o guardar en Descargas (app). */
+function downloadBlob(blob, fileName, type) {
+  if (native.isApp()) return saveOrShare(blob, fileName, type, 'save');
+  const u = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = u; link.download = fileName; document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+
 function resultSheet(blob, fileName, type, kind) {
   const file = new File([blob], fileName, { type });
-  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+  const app = native.isApp();
+  const canShare = app || (navigator.canShare && navigator.canShare({ files: [file] }));
   openSheet((el) => {
     el.innerHTML = sheetHead('Tu canción está lista 🎉') + `<div class="sheet-body">
       <div class="sub" style="margin-bottom:8px">${esc(fileName)} · ${(blob.size / 1048576).toFixed(1)} MB</div>
-      <button class="sheet-item" data-a="dl">${icon('ic-download')}Descargar ${kind}</button>
+      <button class="sheet-item" data-a="dl">${icon('ic-download')}${app ? 'Guardar en Descargas' : 'Descargar ' + kind}</button>
       ${canShare ? `<button class="sheet-item" data-a="share">${icon('ic-share')}Compartir (WhatsApp, Drive…)</button>` : ''}
     </div>`;
     el.onclick = async (e) => {
       if (e.target.closest('[data-x]')) return closeSheet();
       const a = e.target.closest('[data-a]')?.dataset.a;
+      if (app && (a === 'dl' || a === 'share')) return saveOrShare(blob, fileName, type, a === 'dl' ? 'save' : 'share');
       if (a === 'dl') {
         const u = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -2389,6 +2413,94 @@ const player = createPlayer({
   },
   openStudio(p) { location.hash = '#p-' + p.id; },
 });
+// ---------- Respaldo: todos tus proyectos en un archivo (para pasarlos de Chrome a la app) ----------
+function backupSheet() {
+  const app = native.isApp();
+  const n = S.projects.length;
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Respaldo y app') + `<div class="sheet-body">
+      <div class="sub" style="margin-bottom:8px">Guarda <b>todos</b> tus proyectos (con sus audios y portadas) en un solo archivo. Con él los pasas de Chrome a la app de Android, o a otro celular.</div>
+      <button class="sheet-item" data-a="save">${icon('ic-download')}Guardar respaldo (${n} proyecto${n === 1 ? '' : 's'})</button>
+      <button class="sheet-item" data-a="load">${icon('ic-cloud-up')}Cargar un respaldo</button>
+      ${app ? `<button class="sheet-item" data-a="upd">${icon('ic-sync')}Buscar actualización<span class="hint" id="app-build"></span></button>`
+            : `<a class="sheet-item" href="${APK_URL}" target="_blank" rel="noopener">${icon('ic-download')}Descargar la app de Android</a>`}
+    </div>`;
+    if (app) native.appInfo().then((i) => { const b = el.querySelector('#app-build'); if (b) b.textContent = `v${i.versionName}`; }).catch(() => {});
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'save') { closeSheet(); saveBackup(); }
+      if (a === 'load') { closeSheet(); $('#backup-input').value = ''; $('#backup-input').click(); }
+      if (a === 'upd') { closeSheet(); checkAppUpdate(true); }
+    };
+  });
+}
+async function saveBackup() {
+  const done = busy('Armando tu respaldo…');
+  try {
+    const { blob, projects, audios } = await makeBackup(S.projects, store, { cover: COVER_PREFIX, defaultCover: COVER_ID });
+    const d = new Date(), pad = (x) => String(x).padStart(2, '0');
+    const name = `Arcadia-respaldo-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.arcadia`;
+    done();
+    await downloadBlob(blob, name, 'application/octet-stream');
+    toast(`Respaldo listo: ${projects} proyectos, ${audios} audios (${(blob.size / 1048576).toFixed(0)} MB)`);
+  } catch (err) { console.error(err); done(); toast('No se pudo armar el respaldo'); }
+}
+$('#backup-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  const done = busy('Cargando tu respaldo…');
+  try {
+    const r = await restoreBackup(file, store, S.projects);
+    S.projects = await store.loadProjects();
+    renderLibrary();
+    toast(`¡Listo! ${r.added} proyecto${r.added === 1 ? "" : "s"} nuevo${r.added === 1 ? "" : "s"}${r.updated ? `, ${r.updated} actualizados` : ''} ✨`);
+  } catch (err) { console.error(err); toast(err.message?.includes('respaldo') ? err.message : 'No se pudo leer ese respaldo'); }
+  finally { done(); }
+});
+$('#lib-backup').addEventListener('click', backupSheet);
+
+// ---------- Actualizaciones de la app (como Opsound) ----------
+const APK_URL = 'https://github.com/Abrahamx87/Arcadia/releases/latest/download/Arcadia.apk';
+async function checkAppUpdate(manual) {
+  if (!native.isApp()) return;
+  let info;
+  try { info = await native.checkUpdate(); } catch (e) { if (manual) toast('No se pudo revisar (¿hay internet?)'); return; }
+  if (!info || !info.available) { if (manual) toast(`Ya tienes la versión más nueva (v${info?.installedName || ''}) ✅`); return; }
+  openSheet((el) => {
+    const mb = info.size ? ` · ${(info.size / 1048576).toFixed(1)} MB` : '';
+    el.innerHTML = sheetHead('Nueva versión de Arcadia 🎉') + `<div class="sheet-body">
+      <div class="sub" style="margin-bottom:6px">v${esc(info.installedName)} → <b>v${esc(info.versionName)}</b>${mb}</div>
+      <div class="upd-notes">${esc(info.notes || '').replace(/\n/g, '<br>')}</div>
+      <div class="upd-bar hidden"><i></i></div><div class="sub upd-txt"></div>
+      <button class="chip-btn primary upd-go" data-a="go">Actualizar</button>
+    </div>`;
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const go = e.target.closest('[data-a="go"]');
+      if (!go || go.disabled) return;
+      go.disabled = true; go.textContent = 'Descargando…';
+      const bar = el.querySelector('.upd-bar'), txt = el.querySelector('.upd-txt');
+      bar.classList.remove('hidden');
+      try {
+        await native.downloadUpdate((p) => {
+          const f = p.total ? p.done / p.total : 0;
+          bar.firstElementChild.style.transform = `scaleX(${f})`;
+          txt.textContent = `${(p.done / 1048576).toFixed(1)} de ${(p.total / 1048576).toFixed(1)} MB${p.speed ? ` · ${(p.speed / 1048576).toFixed(1)} MB/s` : ''}`;
+        });
+        txt.textContent = 'Instalando… la app se va a reiniciar sola';
+        const r = await native.installUpdate();
+        if (r && r.needsPermission) {
+          txt.textContent = 'Activa "Permitir de esta fuente" para Arcadia y vuelve a tocar Actualizar';
+          go.disabled = false; go.textContent = 'Actualizar';
+        }
+      } catch (err) {
+        txt.textContent = (err && err.message) || 'No se pudo descargar';
+        go.disabled = false; go.textContent = 'Reintentar';
+      }
+    };
+  });
+}
+
 // ---------- Que Android sepa que Arcadia está sonando (tarjeta arriba, pausar otras apps, bocinas) ----------
 const focus = createMediaFocus({
   onExternalPause() {
@@ -2402,6 +2514,7 @@ function syncMediaSession() {
   const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
   const inPlayer = !!player.project;
   if (ms) ms.playbackState = engine.playing ? 'playing' : 'paused';
+  if (native.isApp()) return syncNativeMedia();
   if (inPlayer) return focus.position(player.dur(), player.pos());
   if (!S.project) return;
   const end = projectEnd(S.project);
@@ -2417,19 +2530,46 @@ function syncMediaSession() {
     }).catch(() => {});
   }
 }
+/** En la app de Android: la sesión de música la lleva Android (tarjeta, bloqueo, panel de bocinas). */
+async function syncNativeMedia() {
+  const p = player.project || S.project;
+  if (!p) return;
+  const inPlayer = !!player.project;
+  native.media({
+    title: p.title, artist: 'Abraham', album: inPlayer ? 'Arcadia' : 'Arcadia · Estudio',
+    playing: engine.playing,
+    position: inPlayer ? player.pos() : (engine.playing ? engine.visualPosition() : engine.position),
+    duration: inPlayer ? player.dur() : projectEnd(p),
+    hasNext: inPlayer,
+    artworkUrl: await player.coverUrl(p).catch(() => null),
+  });
+}
 engine.onstate = (on) => {
-  if (on) focus.on(); else focus.off();
+  if (!native.isApp()) { if (on) focus.on(); else focus.off(); }
   if (player.project) studioMetaFor = null;
   syncMediaSession();
 };
+const mediaActions = {
+  play() { if (player.project) { if (!player.playing) player.toggle(); } else if (S.project && !engine.playing && !S.recording) startPlayback(); },
+  pause() { if (player.project) { if (player.playing) player.toggle(); } else if (engine.playing && !S.recording) stopPlayback(); },
+  next() { if (player.project) player.next(); },
+  prev() { if (player.project) player.prev(); else if (S.project && !S.recording) seek(0); },
+  seek(t) { if (player.project) player.seekSec(t); else if (S.project && !S.recording) seek(t); },
+};
 if ('mediaSession' in navigator) {
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
-  set('play', () => { if (player.project) { if (!player.playing) player.toggle(); } else if (S.project && !engine.playing && !S.recording) startPlayback(); });
-  set('pause', () => { if (player.project) { if (player.playing) player.toggle(); } else if (engine.playing && !S.recording) stopPlayback(); });
-  set('nexttrack', () => { if (player.project) player.next(); });
-  set('previoustrack', () => { if (player.project) player.prev(); else if (S.project && !S.recording) seek(0); });
-  set('seekto', (e) => { if (player.project) player.seekSec(e.seekTime); else if (S.project && !S.recording) seek(e.seekTime); });
+  set('play', mediaActions.play);
+  set('pause', mediaActions.pause);
+  set('nexttrack', mediaActions.next);
+  set('previoustrack', mediaActions.prev);
+  set('seekto', (e) => mediaActions.seek(e.seekTime));
 }
+// Botones de la tarjeta de Android, audífonos, o "otra app empezó a sonar" (en la app instalada)
+native.onMediaAction((action, e) => {
+  if (action === 'focusLost') return !S.recording && mediaActions.pause();
+  if (action === 'seek') return mediaActions.seek(e.seekTime);
+  mediaActions[action] && mediaActions[action]();
+});
 
 (() => { const sp = $('#splash'); if (!sp) return; setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, 1100); })();
 $('#app-version').textContent = 'v' + VERSION;
@@ -2443,6 +2583,15 @@ $('#app-version').textContent = 'v' + VERSION;
   }
   store.askPersistence();
   await route();
+  if (native.isApp()) {
+    document.body.classList.add('is-app');
+    setTimeout(() => checkAppUpdate(false), 2500);
+    // Primera vez en la app sin proyectos tuyos: recordatorio de traerlos de Chrome
+    if (!S.settings.appWelcome) {
+      S.settings.appWelcome = true; saveSettings();
+      if (S.projects.length <= 1) toast('¿Tus proyectos están en Chrome? Toca ⟳ arriba › Guardar respaldo allá, y aquí › Cargar un respaldo');
+    }
+  }
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
     // Cuando llega una versión nueva, recarga una sola vez para usarla (si no estás grabando ni reproduciendo).

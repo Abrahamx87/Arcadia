@@ -1,0 +1,55 @@
+// Respaldo de Arcadia: TODOS tus proyectos con sus audios y portadas en un solo archivo (.arcadia).
+// Sirve para pasar tus proyectos de Chrome a la app de Android (o a otro celular), y como copia de seguridad.
+//
+// Formato: "ARCADIA1" + 4 bytes (largo del índice) + índice JSON + los audios uno tras otro.
+// Se arma con pedazos de Blob, así no se copia todo a la memoria (aunque pese cientos de MB).
+
+const MAGIC = 'ARCADIA1';
+
+/** Arma el archivo de respaldo. */
+export async function makeBackup(projects, store, { cover = 'cover:', defaultCover = 'cover:default' } = {}) {
+  const ids = new Set([defaultCover]);
+  for (const p of projects) {
+    ids.add(cover + p.id);
+    for (const t of p.tracks || []) for (const r of t.regions || []) if (r.audioId && !r.audioId.startsWith('demo:')) ids.add(r.audioId);
+  }
+  const audio = [], parts = [];
+  let offset = 0;
+  for (const id of ids) {
+    const rec = await store.loadAudio(id);
+    if (!rec || !rec.blob) continue;
+    audio.push({ id, name: rec.name || '', type: rec.blob.type || '', size: rec.blob.size, offset });
+    parts.push(rec.blob);
+    offset += rec.blob.size;
+  }
+  const head = new TextEncoder().encode(JSON.stringify({ v: 1, at: Date.now(), projects, audio }));
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, head.length, true);
+  return {
+    blob: new Blob([MAGIC, len, head, ...parts], { type: 'application/octet-stream' }),
+    projects: projects.length, audios: audio.length,
+  };
+}
+
+/** Lee un respaldo y guarda lo que trae. Si un proyecto ya existe, se queda la versión más nueva. */
+export async function restoreBackup(file, store, existing) {
+  const magic = new TextDecoder().decode(await file.slice(0, 8).arrayBuffer());
+  if (magic !== MAGIC) throw new Error('Ese archivo no es un respaldo de Arcadia');
+  const n = new DataView(await file.slice(8, 12).arrayBuffer()).getUint32(0, true);
+  const index = JSON.parse(new TextDecoder().decode(await file.slice(12, 12 + n).arrayBuffer()));
+  const base = 12 + n;
+  for (const a of index.audio || []) {
+    const part = file.slice(base + a.offset, base + a.offset + a.size, a.type);
+    // Se copia a la memoria del navegador antes de guardar: así no depende de que el archivo siga existiendo.
+    await store.saveAudio(a.id, new Blob([await part.arrayBuffer()], { type: a.type }), a.name);
+  }
+  const have = new Map(existing.map((p) => [p.id, p]));
+  let added = 0, updated = 0;
+  for (const p of index.projects || []) {
+    const old = have.get(p.id);
+    if (old && (old.updatedAt || 0) >= (p.updatedAt || 0)) continue;
+    await store.saveProject(p);
+    old ? updated++ : added++;
+  }
+  return { added, updated, audios: (index.audio || []).length };
+}

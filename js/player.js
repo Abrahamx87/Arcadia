@@ -193,6 +193,10 @@ export function createPlayer(d) {
     } finally { st.starting = false; }
     paintButtons();
     if (!st.raf) st.raf = requestAnimationFrame(loop);
+    // Con la pantalla apagada no hay cuadros de animación: este reloj lento pasa a la siguiente canción igual
+    if (!st.bg) st.bg = setInterval(() => {
+      if (document.hidden && d.engine.playing && st.p && !st.starting && d.engine.visualPosition() >= dur() + 0.25) ended();
+    }, 500);
   }
   /** Empieza a sonar un proyecto desde el inicio. */
   async function start(p) {

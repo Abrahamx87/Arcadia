@@ -10,7 +10,7 @@
 <title>Arcadia</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/app.css?v=0.35">
+<link rel="stylesheet" href="css/app.css?v=0.36">
 </head>
 <body>
 
@@ -19,7 +19,7 @@
 <section id="library" class="screen">
   <header class="lib-top">
     <h1>Biblioteca <span class="ver" id="app-version"></span></h1>
-    <button class="icon-btn" data-soon="sync" aria-label="Sincronizar"><svg class="i"><use href="#ic-sync"/></svg></button>
+    <button class="icon-btn" id="lib-backup" aria-label="Respaldo y app"><svg class="i"><use href="#ic-sync"/></svg></button>
   </header>
   <div class="lib-scroll">
     <button class="banner" data-soon="sync">
@@ -107,6 +107,7 @@
   </footer>
 </section>
 
+<input type="file" id="backup-input" accept=".arcadia,application/octet-stream,*/*" hidden>
 <input type="file" id="file-input" accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.opus,.mp4,.mov,.m4v,.webm,.mkv,.3gp" multiple hidden>
 <div id="overlay"></div>
 
@@ -159,6 +160,6 @@
   </defs>
 </svg>
 
-<script type="module" src="js/app.js?v=0.35"></script>
+<script type="module" src="js/app.js?v=0.36"></script>
 </body>
 </html>
