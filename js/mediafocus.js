@@ -27,6 +27,8 @@ function quietWav() {
  * @param {object} o
  * @param {() => void} o.onExternalPause  Android le quitó el sonido a Arcadia (otra app empezó a sonar).
  */
+const HOLD_MS = 10 * 60 * 1000;
+
 export function createMediaFocus({ onExternalPause }) {
   const el = document.createElement('audio');
   el.src = quietWav();
@@ -53,11 +55,15 @@ export function createMediaFocus({ onExternalPause }) {
       clearTimeout(offTimer);
       if (el.paused) el.play().catch(() => {});
     },
-    /** Arcadia se pausó. Espera un ratito: al adelantar/atrasar se pausa y arranca al instante y no queremos parpadeos. */
+    /**
+     * Arcadia se pausó. El audio escondido SIGUE 10 minutos (la tarjeta dice "en pausa"): si se soltara al
+     * instante, Android deja de ver a Arcadia como la app de música y el panel de bocinas mostraba la
+     * canción de otra app (ej. Opsound). Si otra app empieza a sonar, Android se lo quita solo.
+     */
     off() {
       want = false;
       clearTimeout(offTimer);
-      offTimer = setTimeout(() => { if (!want && !el.paused) { ours = true; el.pause(); } }, 350);
+      offTimer = setTimeout(() => { if (!want && !el.paused) { ours = true; el.pause(); } }, HOLD_MS);
     },
     /** Barra de progreso de la tarjeta de Android. */
     position(duration, position) {
