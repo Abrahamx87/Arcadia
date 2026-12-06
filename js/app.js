@@ -1,6 +1,7 @@
 // Arcadia — interfaz de la app (biblioteca + estudio).
 import { makeMp4, videoSupported } from './video.js';
 import { createPlayer } from './player.js';
+import { createMediaFocus } from './mediafocus.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat } from './engine.js';
@@ -22,7 +23,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.33';
+const VERSION = '0.34';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2388,6 +2389,48 @@ const player = createPlayer({
   },
   openStudio(p) { location.hash = '#p-' + p.id; },
 });
+// ---------- Que Android sepa que Arcadia está sonando (tarjeta arriba, pausar otras apps, bocinas) ----------
+const focus = createMediaFocus({
+  onExternalPause() {
+    if (S.recording) return;                                  // grabando no se corta nada
+    if (player.project && player.playing) player.toggle();
+    else if (engine.playing) stopPlayback();
+  },
+});
+let studioMetaFor = null;
+function syncMediaSession() {
+  const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
+  const inPlayer = !!player.project;
+  if (ms) ms.playbackState = engine.playing ? 'playing' : 'paused';
+  if (inPlayer) return focus.position(player.dur(), player.pos());
+  if (!S.project) return;
+  const end = projectEnd(S.project);
+  focus.position(end, engine.playing ? engine.visualPosition() : engine.position);
+  if (ms && studioMetaFor !== S.project.id) {               // en el estudio: el nombre del proyecto y su portada
+    studioMetaFor = S.project.id;
+    const p = S.project;
+    try { ms.metadata = new MediaMetadata({ title: p.title, artist: 'Abraham', album: 'Arcadia · Estudio' }); } catch (e) {}
+    player.coverUrl?.(p).then((url) => {
+      if (url && studioMetaFor === p.id && !player.project) {
+        try { ms.metadata = new MediaMetadata({ title: p.title, artist: 'Abraham', album: 'Arcadia · Estudio', artwork: [{ src: url, sizes: '512x512', type: 'image/jpeg' }] }); } catch (e) {}
+      }
+    }).catch(() => {});
+  }
+}
+engine.onstate = (on) => {
+  if (on) focus.on(); else focus.off();
+  if (player.project) studioMetaFor = null;
+  syncMediaSession();
+};
+if ('mediaSession' in navigator) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
+  set('play', () => { if (player.project) { if (!player.playing) player.toggle(); } else if (S.project && !engine.playing && !S.recording) startPlayback(); });
+  set('pause', () => { if (player.project) { if (player.playing) player.toggle(); } else if (engine.playing && !S.recording) stopPlayback(); });
+  set('nexttrack', () => { if (player.project) player.next(); });
+  set('previoustrack', () => { if (player.project) player.prev(); else if (S.project && !S.recording) seek(0); });
+  set('seekto', (e) => { if (player.project) player.seekSec(e.seekTime); else if (S.project && !S.recording) seek(e.seekTime); });
+}
+
 (() => { const sp = $('#splash'); if (!sp) return; setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, 1100); })();
 $('#app-version').textContent = 'v' + VERSION;
 (async function init() {

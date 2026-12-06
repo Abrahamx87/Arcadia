@@ -97,6 +97,7 @@ export function createPlayer(d) {
 
   const $m = (s) => mini.querySelector(s), $f = (s) => full.querySelector(s);
   const list = () => d.projects().filter((p) => !p.deletedAt && p.tracks.some((t) => t.regions.length)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const coverUrls = new Map();
   const dur = () => (st.p ? d.projectEnd(st.p) : 0);
   const pos = () => (d.engine.playing ? d.engine.visualPosition() : d.engine.startPos || 0);
 
@@ -379,6 +380,18 @@ export function createPlayer(d) {
   return {
     start, toggle, stop, hide, openFull,
     get project() { return st.p; },
+    next() { const n = neighbor(1); if (n) start(n); },
+    /** Portada de un proyecto como enlace (para la tarjeta de Android cuando suena el estudio). */
+    async coverUrl(p) {
+      if (coverUrls.has(p.id)) return coverUrls.get(p.id);
+      const blob = await d.coverFor(p);
+      const url = blob ? URL.createObjectURL(blob) : null;
+      if (url) coverUrls.set(p.id, url);
+      return url;
+    },
+    prev() { const n = neighbor(-1); if (n) start(n); else seekTo(0); },
+    seekSec(t) { if (st.p && dur()) seekTo(t / dur()); },
+    dur, pos,
     get playing() { return !!st.p && d.engine.playing; },
     refresh() { if (st.p) { if (!d.projects().includes(st.p) || st.p.deletedAt) hide(); else paintMeta(); } paintButtons(); },
   };

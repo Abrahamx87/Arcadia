@@ -298,6 +298,7 @@ export class Engine {
       });
     });
     if (this.metronome) this.startMetronome(from, t0);
+    this.onstate && this.onstate(true);
   }
 
   stopSources() {
@@ -320,6 +321,7 @@ export class Engine {
     this.stopSources();
     this.playing = false;
     this.startPos = pos;
+    this.onstate && this.onstate(false);
     return pos;
   }
 
