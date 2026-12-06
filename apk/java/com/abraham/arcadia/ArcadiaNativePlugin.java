@@ -57,13 +57,41 @@ public class ArcadiaNativePlugin extends Plugin {
     private final ExecutorService net = Executors.newCachedThreadPool();
     private final Map<String, File> open = new HashMap<>();
 
+    /** Link "arcadia://recibir?d=…" con el que se abrió la app (desde Abraham CT Music). */
+    private String launchUrl;
+
     @Override public void load() {
         instance = this;
+        Intent start = getActivity() != null ? getActivity().getIntent() : null;
+        if (start != null && start.getData() != null && "arcadia".equals(start.getData().getScheme())) {
+            launchUrl = start.getData().toString();
+        }
         // Android 13+: permiso para la tarjeta de música en notificaciones (una sola vez)
         if (Build.VERSION.SDK_INT >= 33 && getActivity() != null
             && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.POST_NOTIFICATIONS}, 71);
         }
+    }
+
+    // ================= Llegadas desde la web («Mandar a Arcadia») =================
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        Uri d = intent != null ? intent.getData() : null;
+        if (d == null || !"arcadia".equals(d.getScheme())) return;
+        JSObject o = new JSObject();
+        o.put("url", d.toString());
+        notifyListeners("incoming", o);
+    }
+
+    /** La página pregunta (una sola vez) si la app se abrió con un envío. */
+    @PluginMethod
+    public void takeLaunchUrl(PluginCall call) {
+        JSObject r = new JSObject();
+        if (launchUrl != null) r.put("url", launchUrl);
+        launchUrl = null;
+        call.resolve(r);
     }
 
     // ================= Música =================

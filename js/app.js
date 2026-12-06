@@ -25,7 +25,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.36';
+const VERSION = '0.37';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2585,6 +2585,7 @@ $('#app-version').textContent = 'v' + VERSION;
   await route();
   if (native.isApp()) {
     document.body.classList.add('is-app');
+    native.watchIncoming((hash) => { location.hash = hash; }); // llega una pista de Abraham CT Music
     setTimeout(() => checkAppUpdate(false), 2500);
     // Primera vez en la app sin proyectos tuyos: recordatorio de traerlos de Chrome
     if (!S.settings.appWelcome) {

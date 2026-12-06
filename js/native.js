@@ -28,6 +28,19 @@ export function onMediaAction(fn) {
   N().addListener('media', (e) => fn(e.action, e));
 }
 
+// ---------- «Mandar a Arcadia» desde tu web ----------
+/** Convierte arcadia://recibir?d=… en el #recibir=… de siempre, así se usa el mismo camino que en Chrome. */
+function toHash(url) {
+  const m = /[?&]d=([^&#]+)/.exec(url || '');
+  return m ? '#recibir=' + m[1] : null;
+}
+/** Si la app se abrió (o ya estaba abierta) con un envío, lo pasa a la página. */
+export async function watchIncoming(go) {
+  if (!isApp()) return;
+  N().addListener('incoming', (e) => { const h = toHash(e.url); if (h) go(h); });
+  try { const r = await N().takeLaunchUrl(); const h = toHash(r && r.url); if (h) go(h); } catch (e) {}
+}
+
 // ---------- Archivos ----------
 const CHUNK = 3 * 1024 * 1024; // pedazos de 3 MB para que el puente no se trabe con archivos grandes
 /** Guarda (Descargas › Arcadia) o comparte un archivo desde la app. */

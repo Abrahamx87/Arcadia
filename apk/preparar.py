@@ -76,6 +76,22 @@ if "androidx.core.content.FileProvider" not in x:
 '''
 x = cambiar(x, "    </application>", componentes + "    </application>", "</application>")
 x = x.replace("<application", '<application android:hardwareAccelerated="true"', 1)
+# «Mandar a Arcadia» desde Abraham CT Music abre la app con arcadia://recibir?d=…
+recibir = '''
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="arcadia" android:host="recibir" />
+            </intent-filter>
+'''
+i = x.find('android:name=".MainActivity"')
+if i < 0:
+    i = x.find("android:name=\"com.abraham.arcadia.MainActivity\"")
+if i < 0:
+    sys.exit("No encontré MainActivity en el manifiesto")
+fin = x.find("</activity>", i)
+x = x[:fin] + recibir + "        " + x[fin:]
 m.write_text(x)
 
 # 4) Recursos: iconos, icono chiquito de la notificación y carpetas que se pueden compartir
