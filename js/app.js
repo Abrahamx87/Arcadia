@@ -25,7 +25,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.40';
+const VERSION = '0.41';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -491,26 +491,49 @@ function setupWaveTiles(p, scale) {
   now.forEach(drawTile);
 }
 
-/** Onda rellena y simétrica, como en BandLab: color brillante sobre el mismo color oscuro. */
-function drawTile(cv) {
-  const { r, color, x0, tw, w } = cv._wave;
+/**
+ * Pirámide de picos (como las "mipmaps" de los videojuegos): el mismo audio resumido a 1000, 500, 250…
+ * puntos por segundo. Con cualquier zoom, cada píxel lee solo 1 o 2 números: por eso la onda se puede
+ * redibujar completa en cada cuadro mientras pellizcas, sin trabarse.
+ */
+const peakPyr = new WeakMap();
+function pyramid(pk) {
+  let lv = peakPyr.get(pk);
+  if (lv) return lv;
+  const n = pk.min.length, base = new Float32Array(n);
+  for (let i = 0; i < n; i++) base[i] = pk.max[i] > -pk.min[i] ? pk.max[i] : -pk.min[i];
+  lv = [base];
+  while (lv[lv.length - 1].length > 2) {
+    const prev = lv[lv.length - 1], next = new Float32Array(Math.ceil(prev.length / 2));
+    for (let i = 0; i < next.length; i++) next[i] = Math.max(prev[2 * i], prev[2 * i + 1] || 0);
+    lv.push(next);
+  }
+  peakPyr.set(pk, lv);
+  return lv;
+}
+
+/**
+ * Pinta la onda (rellena y simétrica, como en BandLab) en un canvas de W×H píxeles reales.
+ * fromPx = desde qué píxel de la región empieza este canvas; secPerPx = segundos por píxel real.
+ */
+function paintWave(ctx, W, H, r, color, fromPx, secPerPx) {
   const pk = engine.peaks.get(r.audioId);
   if (!pk) return;
-  const dpr = DPR(), h = cv.clientHeight || 90;
-  const W = Math.max(1, Math.round(tw * dpr)), H = Math.round(h * dpr);
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
+  const dpr = DPR();
+  const lv = pyramid(pk);
   const mid = H / 2, half = mid - 3 * dpr, n = pk.min.length;
   const norm = 1 / Math.max(peakOf(r), 0.35);
-  const secPerPx = r.length / (w * dpr);
+  const span = secPerPx * pk.rate;                       // puntos de la base por píxel
+  const L = Math.max(0, Math.min(lv.length - 1, Math.floor(Math.log2(Math.max(1, span)))));
+  const arr = lv[L], k = 1 << L;
   const amp = new Float32Array(W + 1);
   for (let x = 0; x <= W; x++) {
-    const t0 = r.offset + (x0 * dpr + x) * secPerPx;
+    const t0 = r.offset + (fromPx + x) * secPerPx;
     const a = Math.floor(t0 * pk.rate);
-    if (a >= n) break;
+    if (a >= n || a < 0) { if (a >= n) break; continue; }
     const b = Math.min(n, Math.max(a + 1, Math.floor((t0 + secPerPx) * pk.rate)));
     let m = 0;
-    for (let i = a; i < b; i++) { const v = pk.max[i] > -pk.min[i] ? pk.max[i] : -pk.min[i]; if (v > m) m = v; }
+    for (let i = (a / k) | 0, e = Math.max(((b - 1) / k | 0) + 1, (a / k | 0) + 1); i < e && i < arr.length; i++) if (arr[i] > m) m = arr[i];
     const g = m * (r.gain ?? 1);
     // Ruiditos muy bajos (como un soplido o un clic) se marcan un poquito más para que no se escondan.
     const db = g > 0 ? 20 * Math.log10(g) : -120;
@@ -531,6 +554,15 @@ function drawTile(cv) {
   for (let x = W; x >= 0; x--) ctx.lineTo(x, mid + amp[x]);
   ctx.closePath();
   ctx.fill();
+}
+
+function drawTile(cv) {
+  const { r, color, x0, tw, w } = cv._wave;
+  if (!engine.peaks.get(r.audioId)) return;
+  const dpr = DPR(), h = cv.clientHeight || 90;
+  const W = Math.max(1, Math.round(tw * dpr)), H = Math.round(h * dpr);
+  cv.width = W; cv.height = H;
+  paintWave(cv.getContext('2d'), W, H, r, color, x0 * dpr, r.length / (w * dpr));
 }
 
 function drawRuler(p, width, scale) {
@@ -879,10 +911,85 @@ function zoomAround(newPps) {
   updatePlayhead();
 }
 
+// ---------- Zoom EN VIVO: en cada cuadro se acomodan las regiones y se redibuja la onda real ----------
+// (antes solo se estiraba la imagen y al soltar se volvía a dibujar todo: se veía trabado).
+const live = { on: false, items: [], lanes: [], rulerCv: null };
+function liveZoomStart() {
+  live.on = true;
+  live.lanes = [...document.querySelectorAll('#tracks .lane')];
+  live.items = [];
+  S.project.tracks.forEach((t) => t.regions.forEach((r) => {
+    const el = document.querySelector(`[data-region="${r.id}"]`);
+    if (!el) return;
+    const cv = document.createElement('canvas');
+    cv.className = 'lv';
+    el.appendChild(cv);
+    live.items.push({ r, t, el, cv, knobs: el.querySelectorAll('.r-knob') });
+  }));
+  $('#tracks').classList.add('live-zoom');
+  $('#ruler').classList.add('live-zoom');
+  live.rulerCv = document.createElement('canvas');
+  live.rulerCv.className = 'lv-ruler';
+  $('#ruler').appendChild(live.rulerCv);
+}
+/** Un cuadro del zoom: todo se acomoda al nuevo zoom y solo se dibuja lo que se ve. */
+function liveZoomFrame(scale, pos) {
+  S.pps = scale;
+  const p = S.project, width = Math.ceil(timelineLength() * scale);
+  $('#tl-inner').style.width = headerW() + lead() * 2 + width + 'px';
+  live.lanes.forEach((l) => { l.style.width = width + 'px'; });
+  $('#ruler').style.width = width + 'px';
+  const tl = $('#timeline');
+  playBase = null; setFrac(0);
+  const x = pos * scale;
+  tl.scrollLeft = x;
+  const viewW = tl.clientWidth;
+  // Lo que se ve, en píxeles de la pista: la línea blanca (pantalla = headerW + lead) es el segundo «pos».
+  const vl = tl.scrollLeft - headerW() - lead() - 40, vr = vl + viewW + 80;
+  const dpr = DPR();
+  for (const it of live.items) {
+    const { r, el, cv } = it;
+    const left = r.start * scale, w = Math.max(3, r.length * scale);
+    el.style.left = left + 'px'; el.style.width = w + 'px';
+    el.classList.toggle('narrow', w < 90);
+    const a = Math.max(0, vl - left), b = Math.min(w, vr - left);
+    if (b <= a || !engine.peaks.has(r.audioId)) { cv.style.display = 'none'; continue; }
+    cv.style.display = '';
+    cv.style.left = a + 'px'; cv.style.width = (b - a) + 'px';
+    const W = Math.max(1, Math.round((b - a) * dpr)), H = Math.round((cv.clientHeight || 90) * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    paintWave(ctx, W, H, r, it.t.color, a * dpr, r.length / (w * dpr));
+  }
+  drawRulerLive(p, scale, Math.max(0, vl), Math.min(width, vr));
+}
+function drawRulerLive(p, scale, from, to) {
+  const cv = live.rulerCv, dpr = DPR(), h = 30, w = Math.max(1, to - from);
+  cv.style.cssText = `position:absolute;left:${from}px;top:0;width:${w}px;height:${h}px`;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = '500 10.5px Inter, system-ui, sans-serif';
+  const beatPx = (60 / p.bpm) * scale, barEvery = beatPx * 4 < 30 ? 4 : 1;
+  for (let b = Math.floor(from / beatPx), e = Math.ceil(to / beatPx); b <= e; b++) {
+    const xx = Math.round(b * beatPx - from) + 0.5, isBar = b % 4 === 0;
+    if (!isBar && beatPx < 9) continue;
+    ctx.strokeStyle = isBar ? '#8a8a94' : '#4a4a52';
+    ctx.beginPath(); ctx.moveTo(xx, isBar ? 4 : h - 9); ctx.lineTo(xx, h); ctx.stroke();
+    if (isBar && (b / 4) % barEvery === 0) { ctx.fillStyle = '#b4b4bd'; ctx.fillText(String(b / 4 + 1), xx + 4, 14); }
+  }
+}
+function liveZoomEnd() {
+  live.on = false; live.items = []; live.lanes = []; live.rulerCv = null;
+  $('#tracks').classList.remove('live-zoom');
+  $('#ruler').classList.remove('live-zoom');
+}
+
 let pinch = null;
 (() => {
   const tl = $('#timeline');
-  let pending = null, frame = null, targets = [];
+  let pending = null, frame = null;
   const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   tl.addEventListener('touchstart', (e) => {
     if (e.touches.length === 2 && S.project) {
@@ -890,22 +997,20 @@ let pinch = null;
       const pos = engine.position;
       pinch = { d: dist(a, b), pps: pps(), pos, k: 1 };
       if (drag) { drag.el.style.left = drag.start0 * pps() + 'px'; drag = null; }
-      // Mientras pellizcas solo se "estira" la imagen con la tarjeta gráfica (súper fluido);
-      // al soltar se vuelve a dibujar todo nítido con el nuevo zoom.
-      targets = [...document.querySelectorAll('#tracks .lane'), $('#ruler')];
-      targets.forEach((el) => { el.style.transformOrigin = `${pos * pinch.pps}px 0`; el.style.willChange = 'transform'; });
+      stopFling();
+      liveZoomStart();
     }
   }, { passive: true });
   tl.addEventListener('touchmove', (e) => {
     if (!pinch || e.touches.length !== 2) return;
     e.preventDefault();
     const [a, b] = e.touches;
-    const want = clamp(pinch.pps * (dist(a, b) / pinch.d), MIN_PPS, MAX_PPS);
-    pending = want / pinch.pps;
+    pending = clamp(pinch.pps * (dist(a, b) / pinch.d), MIN_PPS, MAX_PPS);
     if (!frame) frame = requestAnimationFrame(() => {
       frame = null;
-      pinch.k = pending;
-      targets.forEach((el) => { el.style.transform = `scaleX(${pending})`; });
+      if (!pinch) return;
+      pinch.k = pending / pinch.pps;
+      liveZoomFrame(pending, engine.playing ? engine.visualPosition() : pinch.pos);
     });
   }, { passive: false });
   const end = (e) => {
@@ -913,12 +1018,11 @@ let pinch = null;
     const { pps: p0, k, pos } = pinch;
     pinch = null;
     cancelAnimationFrame(frame); frame = null;
-    targets.forEach((el) => { el.style.transform = ''; el.style.willChange = ''; });
-    targets = [];
     S.pps = clamp(p0 * k, MIN_PPS, MAX_PPS);
+    liveZoomEnd();
     playBase = null;
     renderStudio();
-    settleScroll(pos);
+    settleScroll(engine.playing ? engine.visualPosition() : pos);
   };
   tl.addEventListener('touchend', end);
   tl.addEventListener('touchcancel', end);
