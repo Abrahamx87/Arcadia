@@ -687,5 +687,4 @@ a.sheet-item { color: inherit; text-decoration: none; }
 #paste-x { flex: none; width: 48px; height: 48px; border-radius: 14px; background: #1d2a22; color: #d1fae5; }
 
 /* ===== v0.41 · Zoom en vivo ===== */
-#tracks.live-zoom .region canvas:not(.lv), .ruler.live-zoom canvas:not(.lv-ruler) { display: none; }
-.region canvas.lv { left: 0; }
+#tracks.live-zoom .region, #tracks.live-zoom .rec-region, .ruler.live-zoom canvas:not(.lv-ruler) { visibility: hidden; }

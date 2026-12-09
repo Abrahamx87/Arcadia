@@ -15,6 +15,8 @@ import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
 // Constantes y utilidades
 // =====================================================================
 const MIN_PPS = 6, MAX_PPS = 320; // zoom: píxeles por segundo
+// Zoom en vivo (pellizco): ver liveZoomStart
+const live = { on: false, rows: [], rulerCv: null, vl0: 0, W: 0 };
 const COLORS = ['#FF4D6D', '#FFB020', '#4DD68A', '#3DB8FF', '#B26BFF', '#FF7A3D',
   '#2EE6D0', '#FF5CC8', '#C6F432', '#7C8CFF', '#FFD84D', '#FF8FA3'];
 const TYPES = {
@@ -25,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.41';
+const VERSION = '0.42';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -458,37 +460,59 @@ function pumpTiles() {
   if (tileQueue.length) tilePump = requestAnimationFrame(pumpTiles);
 }
 
+// Los pedazos de onda se crean solo cerca de lo que se ve (unas pantallas a cada lado) y se van creando
+// al moverte. Antes se creaban TODOS de golpe: con mucho zoom eran miles y al soltar el pellizco se trababa.
+let tileRegs = [], tileScale = 0, ensureRaf = 0;
 function setupWaveTiles(p, scale) {
-  if (tileObserver) tileObserver.disconnect();
+  if (tileObserver) { tileObserver.disconnect(); tileObserver = null; }
   tileQueue = [];
-  tileObserver = new IntersectionObserver((entries) => {
-    entries.forEach((en) => {
-      if (!en.isIntersecting) return;
-      tileObserver.unobserve(en.target);
-      queueTile(en.target);
-    });
-  }, { root: $('#timeline'), rootMargin: '0px 900px 0px 900px' });
-  // Lo que se ve en pantalla se dibuja al momento (sin parpadeo); lo demás, en la cola.
-  const viewX = (engine.playing ? engine.visualPosition() : engine.position) * scale;
-  tileViewX = viewX;
-  const half = ($('#timeline').clientWidth || 800) / 2 + 40;
-  const now = [];
+  tileScale = scale;
+  tileRegs = [];
   p.tracks.forEach((t) => t.regions.forEach((r) => {
     const el = document.querySelector(`[data-region="${r.id}"]`);
     if (!el || !engine.peaks.has(r.audioId)) return;
     const w = Math.max(3, r.length * scale);
-    for (let x0 = 0; x0 < w; x0 += TILE) {
+    tileRegs.push({ r, el, color: t.color, w, n: Math.ceil(w / TILE), made: new Map() });
+  }));
+  ensureTiles(true);
+}
+/** Crea (y dibuja) los pedazos cerca de la pantalla; borra los que quedaron muy lejos. */
+function ensureTiles(drawNow = false) {
+  if (!S.project || !tileRegs.length) return;
+  const tl = $('#timeline'), Wv = tl.clientWidth || 800;
+  const pos = engine.playing ? engine.visualPosition() : engine.position;
+  const viewX = pos * tileScale;                         // segundo bajo la línea blanca, en píxeles de pista
+  tileViewX = viewX;
+  const seeL = viewX - Wv, seeR = viewX + Wv;            // lo que puede estar en pantalla
+  const mkL = viewX - Wv * 3, mkR = viewX + Wv * 3;      // se preparan 3 pantallas a cada lado
+  const dropL = viewX - Wv * 8, dropR = viewX + Wv * 8;
+  const now = [];
+  for (const g of tileRegs) {
+    if (!g.el.isConnected) continue;
+    const left = g.r.start * tileScale;
+    for (const [k, cv] of g.made) {
+      const gx = left + k * TILE;
+      if (gx + TILE < dropL || gx > dropR) { cv.remove(); g.made.delete(k); }
+    }
+    const a = Math.max(0, Math.floor((mkL - left) / TILE)), b = Math.min(g.n - 1, Math.floor((mkR - left) / TILE));
+    for (let k = a; k <= b; k++) {
+      if (g.made.has(k)) continue;
+      const x0 = k * TILE, tw = Math.min(TILE, g.w - x0);
       const cv = document.createElement('canvas');
       cv.width = 1; cv.height = 1;
-      cv.style.cssText = `left:${x0}px;width:${Math.min(TILE, w - x0)}px`;
-      cv._wave = { r, color: t.color, x0, tw: Math.min(TILE, w - x0), w };
-      cv._gx = r.start * scale + x0;
-      el.appendChild(cv);
-      if (cv._gx + TILE > viewX - half && cv._gx < viewX + half) now.push(cv);
-      else tileObserver.observe(cv);
+      cv.style.cssText = `left:${x0}px;width:${tw}px`;
+      cv._wave = { r: g.r, color: g.color, x0, tw, w: g.w };
+      cv._gx = left + x0;
+      g.el.appendChild(cv);
+      g.made.set(k, cv);
+      if (drawNow && cv._gx + tw > seeL && cv._gx < seeR) now.push(cv); else queueTile(cv);
     }
-  }));
+  }
   now.forEach(drawTile);
+}
+function scheduleEnsureTiles() {
+  if (ensureRaf) return;
+  ensureRaf = requestAnimationFrame(() => { ensureRaf = 0; ensureTiles(); ensureRuler(); });
 }
 
 /**
@@ -516,42 +540,44 @@ function pyramid(pk) {
  * Pinta la onda (rellena y simétrica, como en BandLab) en un canvas de W×H píxeles reales.
  * fromPx = desde qué píxel de la región empieza este canvas; secPerPx = segundos por píxel real.
  */
-function paintWave(ctx, W, H, r, color, fromPx, secPerPx) {
+function paintWave(ctx, W, H, r, color, fromPx, secPerPx, y0 = 0) {
   const pk = engine.peaks.get(r.audioId);
   if (!pk) return;
   const dpr = DPR();
   const lv = pyramid(pk);
-  const mid = H / 2, half = mid - 3 * dpr, n = pk.min.length;
+  const mid = y0 + H / 2, half = H / 2 - 3 * dpr;
   const norm = 1 / Math.max(peakOf(r), 0.35);
-  const span = secPerPx * pk.rate;                       // puntos de la base por píxel
-  const L = Math.max(0, Math.min(lv.length - 1, Math.floor(Math.log2(Math.max(1, span)))));
-  const arr = lv[L], k = 1 << L;
-  const amp = new Float32Array(W + 1);
-  for (let x = 0; x <= W; x++) {
-    const t0 = r.offset + (fromPx + x) * secPerPx;
-    const a = Math.floor(t0 * pk.rate);
-    if (a >= n || a < 0) { if (a >= n) break; continue; }
-    const b = Math.min(n, Math.max(a + 1, Math.floor((t0 + secPerPx) * pk.rate)));
-    let m = 0;
-    for (let i = (a / k) | 0, e = Math.max(((b - 1) / k | 0) + 1, (a / k | 0) + 1); i < e && i < arr.length; i++) if (arr[i] > m) m = arr[i];
-    const g = m * (r.gain ?? 1);
-    // Ruiditos muy bajos (como un soplido o un clic) se marcan un poquito más para que no se escondan.
+  const gain = r.gain ?? 1;
+  // Nivel de la pirámide donde cada "cajita" mide 1–2 píxeles reales: detalle máximo sin ruido.
+  const L = Math.max(0, Math.min(lv.length - 1, Math.ceil(Math.log2(Math.max(1, secPerPx * pk.rate)))));
+  const arr = lv[L], k = 1 << L, bucketSec = k / pk.rate;
+  // Las cajitas están pegadas al TIEMPO del audio (no a los píxeles): al hacer zoom la onda no "tiembla".
+  const regW = r.length / secPerPx;                       // ancho de la región en píxeles reales
+  const xa = Math.max(0, -fromPx), xb = Math.min(W, regW - fromPx);
+  if (xb <= xa) return;
+  const tA = r.offset + (fromPx + xa) * secPerPx, tB = r.offset + (fromPx + xb) * secPerPx;
+  const i0 = Math.max(0, Math.floor(tA / bucketSec) - 1), i1 = Math.min(arr.length - 1, Math.ceil(tB / bucketSec) + 1);
+  const minBand = 0.5 * dpr;
+  const xs = [], ys = [];
+  const ampOf = (m) => {
+    const g = m * gain;
+    // Ruiditos muy bajos (soplido, clic) se marcan un poquito para que no se escondan.
     const db = g > 0 ? 20 * Math.log10(g) : -120;
     const low = Math.min(1, Math.max(0, (db + 60) / 60)) * 0.12;
-    amp[x] = Math.max(Math.min(1, g * norm), low) * half;
+    return Math.max(minBand, Math.max(Math.min(1, g * norm), low) * half);
+  };
+  xs.push(xa); ys.push(ampOf(arr[Math.max(0, Math.min(arr.length - 1, Math.floor(tA / bucketSec)))] || 0));
+  for (let i = i0; i <= i1; i++) {
+    const x = ((i + 0.5) * bucketSec - r.offset) / secPerPx - fromPx;
+    if (x <= xa || x >= xb) continue;
+    xs.push(x); ys.push(ampOf(arr[i]));
   }
-  // Silencio = línea finita como un pelo (como en BandLab). Suavizado mínimo para no borrar ruiditos.
-  const minBand = 0.5 * dpr;
-  const raw = amp.slice();
-  for (let x = 0; x <= W; x++) {
-    const v = (raw[Math.max(0, x - 1)] + raw[x] * 2 + raw[Math.min(W, x + 1)]) / 4;
-    amp[x] = Math.max(minBand, v, raw[x] * 0.85);
-  }
+  xs.push(xb); ys.push(ampOf(arr[Math.max(0, Math.min(arr.length - 1, Math.floor(tB / bucketSec)))] || 0));
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.moveTo(0, mid - amp[0]);
-  for (let x = 1; x <= W; x++) ctx.lineTo(x, mid - amp[x]);
-  for (let x = W; x >= 0; x--) ctx.lineTo(x, mid + amp[x]);
+  ctx.moveTo(xs[0], mid - ys[0]);
+  for (let q = 1; q < xs.length; q++) ctx.lineTo(xs[q], mid - ys[q]);
+  for (let q = xs.length - 1; q >= 0; q--) ctx.lineTo(xs[q], mid + ys[q]);
   ctx.closePath();
   ctx.fill();
 }
@@ -565,16 +591,29 @@ function drawTile(cv) {
   paintWave(cv.getContext('2d'), W, H, r, color, x0 * dpr, r.length / (w * dpr));
 }
 
+// La regla también se dibuja solo cerca de lo que se ve, en pedazos de 2048 px que se crean al moverte.
+let rulerState = null;
 function drawRuler(p, width, scale) {
   const ruler = $('#ruler');
   ruler.style.width = width + 'px';
   ruler.querySelectorAll('canvas').forEach((c) => c.remove());
-  const dpr = DPR();
-  const h = 30, RT = 2048;
+  rulerState = { p, width, scale, made: new Map() };
+  ensureRuler();
+}
+function ensureRuler() {
+  const st = rulerState; if (!st || !S.project) return;
+  const { p, width, scale, made } = st;
+  const ruler = $('#ruler'), RT = 2048, h = 30, dpr = DPR();
+  const Wv = $('#timeline').clientWidth || 800;
+  const viewX = (engine.playing ? engine.visualPosition() : engine.position) * scale;
+  const a = Math.max(0, Math.floor((viewX - Wv * 3) / RT)), b = Math.floor(Math.min(width - 1, viewX + Wv * 3) / RT);
+  for (const [k, cv] of made) if (k < a - 4 || k > b + 4) { cv.remove(); made.delete(k); }
   const beatPx = (60 / p.bpm) * scale;
   const barEvery = beatPx * 4 < 30 ? 4 : 1; // con poco zoom, numera cada 4 compases
-  for (let x0 = 0; x0 < width; x0 += RT) {
-    const w = Math.min(RT, width - x0);
+  for (let k = a; k <= b; k++) {
+    if (made.has(k)) continue;
+    const x0 = k * RT, w = Math.min(RT, width - x0);
+    if (w <= 0) continue;
     const cv = document.createElement('canvas');
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     cv.style.cssText = `position:absolute;left:${x0}px;top:0;width:${w}px;height:${h}px`;
@@ -582,14 +621,15 @@ function drawRuler(p, width, scale) {
     ctx.scale(dpr, dpr);
     ctx.font = '500 10.5px Inter, system-ui, sans-serif';
     const b0 = Math.floor(x0 / beatPx), b1 = Math.ceil((x0 + w) / beatPx);
-    for (let b = b0; b <= b1; b++) {
-      const x = Math.round(b * beatPx - x0) + 0.5;
-      const isBar = b % 4 === 0;
+    for (let bb = b0; bb <= b1; bb++) {
+      const x = Math.round(bb * beatPx - x0) + 0.5;
+      const isBar = bb % 4 === 0;
       if (!isBar && beatPx < 9) continue;
       ctx.strokeStyle = isBar ? '#8a8a94' : '#4a4a52';
       ctx.beginPath(); ctx.moveTo(x, isBar ? 4 : h - 9); ctx.lineTo(x, h); ctx.stroke();
-      if (isBar && (b / 4) % barEvery === 0) { ctx.fillStyle = '#b4b4bd'; ctx.fillText(String(b / 4 + 1), x + 4, 14); }
+      if (isBar && (bb / 4) % barEvery === 0) { ctx.fillStyle = '#b4b4bd'; ctx.fillText(String(bb / 4 + 1), x + 4, 14); }
     }
+    made.set(k, cv);
     ruler.insertBefore(cv, ruler.firstChild);
   }
 }
@@ -773,6 +813,7 @@ let raf = null;
 // Lo que se desplaza es la canción por debajo (como en BandLab).
 let lastTimeText = '';
 function updatePlayhead(follow = false, pos = engine.position) {
+  if (live.on) follow = false;
   const m = Math.floor(pos / 60), sec = pos - m * 60;
   const txt = `${String(m).padStart(2, '0')}:${String(Math.floor(sec)).padStart(2, '0')}<small>.${Math.floor((sec % 1) * 10)}</small>`;
   if (txt !== lastTimeText) { $('#t-now').innerHTML = txt; lastTimeText = txt; }
@@ -839,10 +880,12 @@ function layoutPlayhead() {
   ph.style.left = headerW() + lead() + 'px';
   ph.style.height = Math.max(0, Math.min(30 + Math.max(1, S.project.tracks.length) * ROW_H + 64, wrap.clientHeight) - 12) + 'px';
 }
+let tickN = 0;
 function tick() {
   // Solo el estudio usa este ciclo: si ya no hay proyecto abierto (o suena el reproductor de la biblioteca), se detiene.
   if (!engine.playing || !S.project || player.project) { raf = 0; return; }
   updatePlayhead(true, engine.visualPosition());
+  if (++tickN % 12 === 0) { ensureTiles(); ensureRuler(); }                // mientras suena, se van preparando los pedazos de adelante
   if (S.recording) {
     const rr = $('#rec-region');
     if (rr) rr.style.width = Math.max(0, (engine.position - S.recording.start) * pps()) + 'px';
@@ -913,67 +956,93 @@ function zoomAround(newPps) {
 
 // ---------- Zoom EN VIVO: en cada cuadro se acomodan las regiones y se redibuja la onda real ----------
 // (antes solo se estiraba la imagen y al soltar se volvía a dibujar todo: se veía trabado).
-const live = { on: false, items: [], lanes: [], rulerCv: null };
+// Mientras pellizcas, NADA de la página se mueve ni se reacomoda (eso es lo caro en el celular):
+// cada pista tiene un lienzo fijo del tamaño de la pantalla donde se dibujan, en cada cuadro,
+// las regiones y sus ondas con el zoom nuevo. Al soltar se acomoda todo una sola vez.
 function liveZoomStart() {
   live.on = true;
-  live.lanes = [...document.querySelectorAll('#tracks .lane')];
-  live.items = [];
-  S.project.tracks.forEach((t) => t.regions.forEach((r) => {
-    const el = document.querySelector(`[data-region="${r.id}"]`);
-    if (!el) return;
+  setFrac(0); playBase = null;
+  const tl = $('#timeline'), dpr = DPR();
+  live.W = tl.clientWidth;
+  live.vl0 = tl.scrollLeft - headerW() - lead();
+  live.rows = [];
+  const vb = tl.getBoundingClientRect();
+  S.project.tracks.forEach((t) => {
+    const lane = document.querySelector(`[data-lane="${t.id}"]`);
+    if (!lane) return;
+    // Solo las pistas que se ven (arriba/abajo): menos lienzos = menos trabajo por cuadro
+    const lb = lane.getBoundingClientRect();
+    if (lb.bottom < vb.top || lb.top > vb.bottom) return;
+    const H = lane.clientHeight;
     const cv = document.createElement('canvas');
     cv.className = 'lv';
-    el.appendChild(cv);
-    live.items.push({ r, t, el, cv, knobs: el.querySelectorAll('.r-knob') });
-  }));
+    cv.style.cssText = `position:absolute;top:0;left:${live.vl0}px;width:${live.W}px;height:${H}px;pointer-events:none`;
+    cv.width = Math.round(live.W * dpr); cv.height = Math.round(H * dpr);
+    lane.appendChild(cv);
+    const regs = t.regions.map((r) => {
+      const el = lane.querySelector(`[data-region="${r.id}"]`);
+      return {
+        r, alpha: el ? parseFloat(el.style.opacity || '1') : 1, sel: S.sel.regionId === r.id,
+        top: el ? el.offsetTop : 0, h: el ? el.clientHeight : H, bg: el ? el.style.background : shade(t.color, 0.5),
+      };
+    });
+    live.rows.push({ t, cv, ctx: cv.getContext('2d'), regs });
+  });
   $('#tracks').classList.add('live-zoom');
   $('#ruler').classList.add('live-zoom');
   live.rulerCv = document.createElement('canvas');
   live.rulerCv.className = 'lv-ruler';
   $('#ruler').appendChild(live.rulerCv);
 }
-/** Un cuadro del zoom: todo se acomoda al nuevo zoom y solo se dibuja lo que se ve. */
+/** Un cuadro del zoom: solo se dibuja (nada se reacomoda). */
 function liveZoomFrame(scale, pos) {
   S.pps = scale;
-  const p = S.project, width = Math.ceil(timelineLength() * scale);
-  $('#tl-inner').style.width = headerW() + lead() * 2 + width + 'px';
-  live.lanes.forEach((l) => { l.style.width = width + 'px'; });
-  $('#ruler').style.width = width + 'px';
-  const tl = $('#timeline');
-  playBase = null; setFrac(0);
-  const x = pos * scale;
-  tl.scrollLeft = x;
-  const viewW = tl.clientWidth;
-  // Lo que se ve, en píxeles de la pista: la línea blanca (pantalla = headerW + lead) es el segundo «pos».
-  const vl = tl.scrollLeft - headerW() - lead() - 40, vr = vl + viewW + 80;
   const dpr = DPR();
-  for (const it of live.items) {
-    const { r, el, cv } = it;
-    const left = r.start * scale, w = Math.max(3, r.length * scale);
-    el.style.left = left + 'px'; el.style.width = w + 'px';
-    el.classList.toggle('narrow', w < 90);
-    const a = Math.max(0, vl - left), b = Math.min(w, vr - left);
-    if (b <= a || !engine.peaks.has(r.audioId)) { cv.style.display = 'none'; continue; }
-    cv.style.display = '';
-    cv.style.left = a + 'px'; cv.style.width = (b - a) + 'px';
-    const W = Math.max(1, Math.round((b - a) * dpr)), H = Math.round((cv.clientHeight || 90) * dpr);
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-    const ctx = cv.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
-    paintWave(ctx, W, H, r, it.t.color, a * dpr, r.length / (w * dpr));
+  // Lo que se ve, en píxeles de la pista con el zoom nuevo: la línea blanca queda en el segundo «pos».
+  const vl = pos * scale - headerW() - lead();
+  const Wd = Math.round(live.W * dpr), rad = 10 * dpr;
+  for (const row of live.rows) {
+    const { ctx, cv } = row;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (const g of row.regs) {
+      const { r } = g;
+      const left = r.start * scale, w = Math.max(3, r.length * scale);
+      if (left > vl + live.W || left + w < vl) continue;
+      const x = (left - vl) * dpr, wd = w * dpr, y = Math.round(g.top * dpr), hd = Math.round(g.h * dpr);
+      ctx.globalAlpha = g.alpha;
+      ctx.fillStyle = g.bg;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, wd, hd, Math.min(rad, wd / 2)); else ctx.rect(x, y, wd, hd);
+      ctx.fill();
+      if (engine.peaks.has(r.audioId)) {
+        // la onda se dibuja solo dentro del lienzo: desde donde empieza la parte visible de la región
+        const from = Math.max(0, -x);
+        ctx.save();
+        ctx.translate(x + from, 0);
+        paintWave(ctx, Wd - Math.max(0, x), hd, r, row.t.color, from, r.length / (w * dpr), y);
+        ctx.restore();
+      }
+      if (g.sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * dpr; ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
   }
-  drawRulerLive(p, scale, Math.max(0, vl), Math.min(width, vr));
+  drawRulerLive(S.project, scale, vl);
 }
-function drawRulerLive(p, scale, from, to) {
-  const cv = live.rulerCv, dpr = DPR(), h = 30, w = Math.max(1, to - from);
-  cv.style.cssText = `position:absolute;left:${from}px;top:0;width:${w}px;height:${h}px`;
-  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+function drawRulerLive(p, scale, vl) {
+  const cv = live.rulerCv, dpr = DPR(), h = 30, w = $('#timeline').clientWidth;
+  if (!cv._ready) {                                         // se crea una sola vez, fija donde está la pantalla
+    cv.style.cssText = `position:absolute;left:${live.vl0}px;top:0;width:${w}px;height:${h}px`;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv._ready = true;
+  }
   const ctx = cv.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.font = '500 10.5px Inter, system-ui, sans-serif';
   const beatPx = (60 / p.bpm) * scale, barEvery = beatPx * 4 < 30 ? 4 : 1;
-  for (let b = Math.floor(from / beatPx), e = Math.ceil(to / beatPx); b <= e; b++) {
-    const xx = Math.round(b * beatPx - from) + 0.5, isBar = b % 4 === 0;
+  for (let b = Math.max(0, Math.floor(vl / beatPx)), e = Math.ceil((vl + w) / beatPx); b <= e; b++) {
+    const xx = Math.round(b * beatPx - vl) + 0.5, isBar = b % 4 === 0;
     if (!isBar && beatPx < 9) continue;
     ctx.strokeStyle = isBar ? '#8a8a94' : '#4a4a52';
     ctx.beginPath(); ctx.moveTo(xx, isBar ? 4 : h - 9); ctx.lineTo(xx, h); ctx.stroke();
@@ -981,7 +1050,8 @@ function drawRulerLive(p, scale, from, to) {
   }
 }
 function liveZoomEnd() {
-  live.on = false; live.items = []; live.lanes = []; live.rulerCv = null;
+  live.on = false; live.rows = []; live.rulerCv = null;
+  document.querySelectorAll('canvas.lv, canvas.lv-ruler').forEach((c) => c.remove());
   $('#tracks').classList.remove('live-zoom');
   $('#ruler').classList.remove('live-zoom');
 }
@@ -999,6 +1069,7 @@ let pinch = null;
       if (drag) { drag.el.style.left = drag.start0 * pps() + 'px'; drag = null; }
       stopFling();
       liveZoomStart();
+      liveZoomFrame(pinch.pps, engine.playing ? engine.visualPosition() : pos); // sin cuadro en blanco al empezar
     }
   }, { passive: true });
   tl.addEventListener('touchmove', (e) => {
@@ -1069,6 +1140,7 @@ let pinch = null;
   tl.addEventListener('mousemove', () => { if (touching) { userMoved = true; scrollTarget = null; } }, { passive: true });
   tl.addEventListener('scroll', () => {
     lastScrollAt = performance.now();
+    if (!live.on) scheduleEnsureTiles();
     if (!S.project || S.recording || engine.playing || pinch) return;
     // Justo después de pausar, los avisos de scroll "viejos" no pueden mover la canción.
     if (scrollTarget !== null && !userMoved && performance.now() < scrollGuardUntil) {
@@ -2542,7 +2614,7 @@ window.addEventListener('pagehide', () => { if (S.project) store.saveProject(S.p
 // =====================================================================
 // ---------- Reproductor (la pantalla "Reproduciendo" de Opsound) ----------
 const COVER_PREFIX = 'cover:';
-if (/[?&]debug\b/.test(location.search)) window.__arcadia = { S: () => S, engine, store, render: () => renderStudio() };
+if (/[?&]debug\b/.test(location.search)) window.__arcadia = { S: () => S, engine, store, render: () => renderStudio(), live: { start: liveZoomStart, frame: liveZoomFrame, end: liveZoomEnd, paintWave } };
 const player = createPlayer({
   engine, projectEnd, toast, esc, openSheet, closeSheet, sheetHead,
   projects: () => S.projects,
