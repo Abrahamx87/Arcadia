@@ -25,7 +25,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.38';
+const VERSION = '0.39';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2628,6 +2628,14 @@ $('#app-version').textContent = 'v' + VERSION;
     document.body.classList.add('is-app');
     native.watchIncoming((hash) => { location.hash = hash; }); // llega una pista de Abraham CT Music
     setTimeout(() => checkAppUpdate(false), 2500);
+    // Android casi nunca cierra la app: al regresar a ella (desde recientes o el ícono) también se revisa,
+    // máximo una vez cada 10 minutos.
+    let lastCheck = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastCheck < 10 * 60 * 1000) return;
+      lastCheck = Date.now();
+      setTimeout(() => { if (!$('#overlay .scrim:not(.closing)')) checkAppUpdate(false); }, 800);
+    });
     // Primera vez en la app sin proyectos tuyos: recordatorio de traerlos de Chrome
     if (!S.settings.appWelcome) {
       S.settings.appWelcome = true; saveSettings();
