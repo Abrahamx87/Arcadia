@@ -25,7 +25,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.37';
+const VERSION = '0.38';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -588,6 +588,14 @@ function renderEditBar() {
   document.body.classList.toggle('cutting', !!S.cut);
   document.body.classList.toggle('editing', !!r);
   if (r) $('#region-label').textContent = r.region.name;
+  renderPasteBar();
+}
+function renderPasteBar() {
+  const show = !!(S.clip && S.project && !S.cut && !S.gainEdit);
+  $('#pastebar').classList.toggle('hidden', !show);
+  if (!show) return;
+  const t = pasteTarget();
+  $('#paste-what').textContent = `«${S.clip.region.name}»${t ? ` → ${t.name}` : ''}`;
 }
 
 // =====================================================================
@@ -855,6 +863,8 @@ document.addEventListener('keydown', (e) => {
   if (!S.project || e.target.matches('input, select, textarea')) return;
   if (e.code === 'Space') { e.preventDefault(); $('#play').click(); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'c' && S.sel.regionId) { e.preventDefault(); copyRegion(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'v' && S.clip) { e.preventDefault(); pasteRegion(); }
 });
 
 // ---------- Zoom: pellizco con dos dedos (como en BandLab) ----------
@@ -1267,6 +1277,37 @@ function clearRange(regions, T0, T1, keep) {
   }
   return out;
 }
+// ---------- Copiar y pegar: lo copiado se pega empezando en la línea blanca, hacia la derecha ----------
+function copyRegion() {
+  const f = findRegion(S.sel.regionId); if (!f) return;
+  S.clip = { region: clone(f.region), trackId: f.track.id };
+  renderPasteBar(); tapFeedback();
+  toast(`Copiado «${f.region.name}» · mueve la línea blanca y toca Pegar`);
+}
+/** Pista donde se pega: la que tengas seleccionada; si no, la pista de donde lo copiaste. */
+function pasteTarget() {
+  const p = S.project; if (!p || !S.clip) return null;
+  const sel = S.sel.regionId ? findRegion(S.sel.regionId)?.track : p.tracks.find((t) => t.id === S.sel.trackId);
+  return sel || p.tracks.find((t) => t.id === S.clip.trackId) || p.tracks[0] || null;
+}
+function pasteRegion() {
+  const p = S.project; if (!p || !S.clip) return;
+  if (S.recording) return;
+  let target = pasteTarget(); let created = false;
+  const at = Math.max(0, engine.playing ? engine.visualPosition() : engine.position);
+  const copy = { ...clone(S.clip.region), id: uid(), start: at };
+  commit(() => {
+    if (!target) { target = makeTrack(p, 'voice', 'Pegado'); p.tracks.push(target); created = true; }
+    target.regions = [...clearRange(target.regions, at, at + copy.length), copy];
+  });
+  S.sel = { trackId: target.id, regionId: copy.id };
+  renderStudio(); tapFeedback();
+  toast(`Pegado en «${target.name}» · ↶ para deshacer`);
+}
+$('#r-copy').addEventListener('click', copyRegion);
+$('#paste-go').addEventListener('click', pasteRegion);
+$('#paste-x').addEventListener('click', () => { S.clip = null; renderPasteBar(); });
+
 $('#r-dup').addEventListener('click', () => {
   const f = findRegion(S.sel.regionId); if (!f) return;
   // La copia va JUSTO ABAJO: en la pista de abajo, en el mismo tiempo exacto. Si ahí ya había audio,
