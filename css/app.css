@@ -678,3 +678,10 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .paste-go span { display: flex; flex-direction: column; font-size: 14px; font-weight: 600; min-width: 0; }
 .paste-go small { font-size: 12px; font-weight: 400; color: #a7f3d0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .paste-go:active { transform: scale(.98); }
+/* v0.40 · nombres largos ya no empujan la ✕ fuera de la pantalla */
+.pastebar { min-width: 0; }
+.paste-go { min-width: 0; overflow: hidden; }
+.paste-go span { flex: 1; min-width: 0; overflow: hidden; }
+.paste-go span, .paste-go small { display: block; }
+.paste-go small { max-width: 100%; }
+#paste-x { flex: none; width: 48px; height: 48px; border-radius: 14px; background: #1d2a22; color: #d1fae5; }
