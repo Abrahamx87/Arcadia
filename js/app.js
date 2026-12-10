@@ -27,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.47';
+const VERSION = '0.48';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1673,12 +1673,18 @@ function placeMenu() {
   m.querySelector('.rm-count').textContent = ids.length > 1 ? String(ids.length) : '';
   // Caja del tamaño de la región (en coordenadas de las pistas); el menú va centrado y "pegado" a la
   // pantalla con position: sticky, así siempre se ve aunque la región sea larga.
-  const tr = $('#tracks').getBoundingClientRect(), rr = el.getBoundingClientRect();
-  const mh = m.offsetHeight || 46;
+  const tr = $('#tracks').getBoundingClientRect(), rr = el.getBoundingClientRect(), tl = $('#timeline').getBoundingClientRect();
+  const mh = m.offsetHeight || 46, mw = m.offsetWidth || 230;
   const row = el.closest('.track-row');
   const first = row && row === row.parentElement.querySelector('.track-row');
   const top = rr.top - tr.top + (first ? rr.height + 8 : -mh - 8);
-  wrap.style.cssText = `left:${rr.left - tr.left - fracNow}px;top:${top}px;width:${Math.max(rr.width, 1)}px;--hw:${headerW()}px`;
+  // El menú va al INICIO de la región (donde casi siempre trabajas) y nunca se sale de la pantalla:
+  // si la región empieza muy a la derecha, el menú se recorre a la izquierda para que se vea completo.
+  const off = tr.left + fracNow;                               // pantalla → coordenadas de las pistas
+  const Lr = rr.left - off, Rr = rr.right - off;
+  const viewL = tl.left + headerW() + 8 - off, viewR = tl.right - 8 - off;
+  const start = Math.max(viewL, Math.min(Math.max(Lr, viewL), viewR - mw));
+  wrap.style.cssText = `left:${start}px;top:${top}px;width:${Math.max(mw, Rr - start)}px;--hw:${headerW()}px`;
   if (wasHidden) { m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop'); }
 }
 let placeRaf = 0;

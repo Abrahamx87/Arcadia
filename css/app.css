@@ -766,3 +766,6 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .calib-pad b { font-size: 34px; font-variant-numeric: tabular-nums; } .calib-pad small { font-size: 13px; color: #b7f5dc; }
 .calib-pad.hit { animation: calhit .18s ease-out; }
 @keyframes calhit { from { transform: scale(.94); box-shadow: 0 0 0 14px rgba(52,211,153,.35); } to { transform: none; } }
+
+/* v0.48 · el menú va al inicio de la región y no se sale por la derecha */
+#rmenu-wrap { justify-content: flex-start; }
