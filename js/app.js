@@ -27,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.46';
+const VERSION = '0.47';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -925,11 +925,18 @@ function startPlayback() {
 }
 function stopPlayback() {
   const pos = engine.stop();
-  settleScroll(pos);
   $('#play-icon').setAttribute('href', '#ic-play');
   if (S.panel) panelPlayIcon();
   cancelAnimationFrame(raf);
-  updatePlayhead();
+  // La línea termina su camino junto con el sonido que ya iba hacia la bocina, y ahí se detiene.
+  const step = () => {
+    if (engine.playing) return;
+    const p = engine.tailPosition();
+    if (p == null) { settleScroll(pos); updatePlayhead(); return; }
+    updatePlayhead(true, p);
+    requestAnimationFrame(step);
+  };
+  step();
 }
 function seek(sec) {
   const pos = clamp(sec, 0, timelineLength());

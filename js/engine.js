@@ -268,6 +268,7 @@ export class Engine {
   }
 
   play(project, from) {
+    this.tail = null;
     this._lastVis = from;
     this._clk = null;
     const ctx = this.ensure();
@@ -324,13 +325,30 @@ export class Engine {
 
   stop() {
     this.regionGains = new Map();
-    // Se pausa justo en lo último que se escuchó (no en lo que apenas iba a salir por la bocina).
-    const pos = this.visualPosition();
+    const vis = this.visualPosition();
+    // OJO: al pausar, lo que el celular ya tenía "en la fila" para la bocina se sigue oyendo un momento
+    // (su retraso: 50–200 ms). Antes la línea se quedaba atrás y oías un pedazo de la palabra siguiente
+    // sin que la línea pasara por ella. Ahora la línea sigue avanzando hasta donde de verdad termina el
+    // sonido, y ahí se queda: lo último que escuchaste es exactamente lo que está bajo la línea.
+    let end = vis;
+    if (this.playing && this.ctx) {
+      const rendered = this.startPos + (this.ctx.currentTime - this.startCtxTime) - MASTER_LATENCY - (this.syncMs || 0) / 1000;
+      if (rendered > vis) end = Math.min(rendered, vis + 0.6);
+    }
     this.stopSources();
     this.playing = false;
-    this.startPos = pos;
+    this.startPos = end;
+    this.tail = end > vis + 0.002 ? { from: vis, to: end, t0: performance.now() } : null;
     this.onstate && this.onstate(false);
-    return pos;
+    return end;
+  }
+  /** Mientras termina de sonar lo que ya iba en camino a la bocina, la línea sigue avanzando a ritmo real. */
+  tailPosition() {
+    const t = this.tail; if (!t) return null;
+    if (this.startPos !== t.to) { this.tail = null; return null; }   // la moviste a otro lado: se cancela
+    const p = t.from + (performance.now() - t.t0) / 1000;
+    if (p >= t.to) { this.tail = null; return null; }
+    return p;
   }
 
   // ---------- Metrónomo ----------
