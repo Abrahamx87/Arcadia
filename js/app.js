@@ -6,8 +6,8 @@ import * as native from './native.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
-import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt } from './engine.js';
-import { EFFECTS, PRESETS, defaultParams, tremoloHz } from './effects.js';
+import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades } from './engine.js';
+import { EFFECTS, PRESETS, defaultParams, tremoloHz, REVERB_TYPES } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
 
@@ -33,7 +33,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.49';
+const VERSION = '0.50';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1708,6 +1708,8 @@ function openMore() {
     <button data-more="gain">${icon('ic-volume', 'sm')}<span>Ganancia</span><em>${single ? fmtDb(toDb(findRegion(ids[0]).region.gain ?? 1)) : ''}</em><i>›</i></button>
     <button data-more="fade"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 19 9 6h6l6 13"/></svg><span>Fade</span><i>›</i></button>
     ${sameTrack ? `<button data-more="join"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6v12M20 6v12M8 12h8M13 9l3 3-3 3M11 9l-3 3 3 3"/></svg><span>Unir</span><i></i></button>` : ''}
+    <button data-more="univerb">${icon('ic-sparkle', 'sm')}<span>Univerb</span><em>Reverb</em><i>›</i></button>
+    <button data-more="entrecortado"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2"/></svg><span>Entrecortado</span><em>Tremolo + RV</em><i></i></button>
     ${single ? `<button data-more="fx">${icon('ic-sparkle', 'sm')}<span>Efectos de corte</span><i>›</i></button>
     <button data-more="name">${icon('ic-edit', 'sm')}<span>Nombre</span><i></i></button>` : ''}
     ${ids.length > 1 ? `<button data-more="none">${icon('ic-close', 'sm')}<span>Quitar selección</span><i></i></button>` : ''}`;
@@ -1738,6 +1740,8 @@ $('#rmore').addEventListener('click', (e) => {
   if (k === 'gain') openPanel('gain');
   else if (k === 'fade') openPanel('fade');
   else if (k === 'join') joinRegions(selectedIds());
+  else if (k === 'entrecortado') applyRegionPreset('Entrecortado', selectedIds());
+  else if (k === 'univerb') univerbSheet(selectedIds());
   else if (k === 'fx') enterCut();
   else if (k === 'name') $('#r-rename').click();
   else if (k === 'none') { S.multi = []; renderStudio(); }
@@ -1768,6 +1772,86 @@ function multiAction(act, ids) {
     }));
     tapFeedback(); toast(`${hit.length} regiones divididas en la línea blanca ✂`);
   }
+}
+
+/**
+ * Pone un preset de efectos SOLO en esta(s) región(es) (no en toda la pista): se "imprime" el sonido con el
+ * efecto en un audio nuevo, incluida la cola del reverb (sin pisar lo que sigue en la pista). ↶ lo deshace.
+ */
+async function applyRegionPreset(name, ids, custom) {
+  const preset = custom || PRESETS.find((x) => x.name === name); if (!preset) return;
+  const list = ids.map((id) => findRegion(id)).filter((f) => f && engine.buffers.has(f.region.audioId));
+  if (!list.length) return;
+  if (engine.playing) stopPlayback();
+  const done = busy(`Aplicando ${name}…`);
+  try {
+    const made = [];
+    for (const f of list) {
+      const r = f.region, buf = await engine.getBuffer(r.audioId), sr = buf.sampleRate;
+      // cola del reverb: hasta 2.5 s, pero sin meterse en la siguiente región de la pista
+      const next = Math.min(...f.track.regions.filter((x) => x !== r && x.start >= r.start + r.length - 1e-6).map((x) => x.start), Infinity);
+      const tail = Math.max(0, Math.min(2.5, next - (r.start + r.length)));
+      const n = Math.ceil((r.length + tail) * sr);
+      const ctx = new OfflineAudioContext(2, n, sr);
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const g = ctx.createGain(); g.gain.value = r.gain ?? 1;
+      scheduleFades(g.gain, r, 0, 0, r.gain ?? 1);
+      let node = g;
+      src.connect(g);
+      for (const e of preset.effects) {
+        const fx = EFFECTS[e.type].build(ctx);
+        fx.set({ ...defaultParams(e.type), ...e.params, bpm: S.project.bpm });
+        node.connect(fx.input); node = fx.output;
+      }
+      node.connect(ctx.destination);
+      src.start(0, r.offset, Math.min(r.length, buf.duration - r.offset));
+      const out = await ctx.startRendering();
+      // quitar el silencio del final de la cola
+      let last = out.length - 1;
+      const L = out.getChannelData(0), R = out.getChannelData(1);
+      while (last > r.length * sr && Math.abs(L[last]) < 1e-4 && Math.abs(R[last]) < 1e-4) last--;
+      const len = Math.max(Math.ceil(r.length * sr), last + 1);
+      const fin = new AudioBuffer({ length: len, numberOfChannels: 2, sampleRate: sr });
+      fin.copyToChannel(L.subarray(0, len), 0); fin.copyToChannel(R.subarray(0, len), 1);
+      const id = uid(), nm = `${r.name} · ${name}`;
+      engine.registerBuffer(id, fin);
+      await store.saveAudio(id, encodeWavFloat(fin), nm);
+      made.push({ f, region: { ...clone(r), id: uid(), name: nm, audioId: id, offset: 0, length: fin.duration, gain: 1, fadeIn: 0, fadeOut: 0 } });
+    }
+    commit(() => made.forEach(({ f, region }) => {
+      f.track.regions = [...clearRange(f.track.regions.filter((x) => x.id !== f.region.id), region.start, region.start + region.length), region];
+    }));
+    S.sel = { trackId: made[0].f.track.id, regionId: made[0].region.id };
+    S.multi = made.length > 1 ? made.map((m) => m.region.id) : [];
+    done(); renderStudio(); tapFeedback();
+    toast(`${name} listo en ${made.length > 1 ? made.length + ' regiones' : 'la región'} ✨ · ↶ para deshacer`);
+  } catch (err) { console.error(err); done(); toast('No se pudo aplicar el efecto'); }
+}
+
+/** Univerb solo en la(s) región(es): eliges el tipo de sala y cuánto reverb, y se aplica. */
+function univerbSheet(ids) {
+  const st = { type: S.settings.uvType || 'institute', mix: S.settings.uvMix ?? 35 };
+  const types = Object.entries(REVERB_TYPES).filter(([, v]) => !v.hidden);
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Univerb · solo en la región') + `<div class="sheet-body">
+      <div class="uv-types">${types.map(([k, v]) => `<button class="uv-t ${k === st.type ? 'on' : ''}" data-uvt="${k}">${esc(v.label)}</button>`).join('')}</div>
+      ${rangeField('Mix', 'uvmix', 0, 100, 1, st.mix, st.mix + ' %')}
+      <div class="sub" style="margin:-4px 0 12px">Como el Univerb de la pista (35 % = el de tu preset), pero solo en esta región. La cola del reverb no pisa lo que sigue.</div>
+      <button class="chip-btn primary" data-a="uv-ok" style="width:100%;justify-content:center;height:48px">Aplicar Univerb</button>
+    </div>`;
+    const mx = el.querySelector('[data-range="uvmix"]');
+    mx.addEventListener('input', () => { st.mix = +mx.value; el.querySelector('[data-show="uvmix"]').textContent = st.mix + ' %'; });
+    el.onclick = (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const t = e.target.closest('[data-uvt]');
+      if (t) { st.type = t.dataset.uvt; el.querySelectorAll('[data-uvt]').forEach((b) => b.classList.toggle('on', b === t)); return; }
+      if (e.target.closest('[data-a="uv-ok"]')) {
+        S.settings.uvType = st.type; S.settings.uvMix = st.mix; saveSettings();
+        closeSheet();
+        applyRegionPreset('Univerb', ids, { name: 'Univerb', effects: [{ type: 'reverb', params: { mix: st.mix, type: st.type } }] });
+      }
+    };
+  });
 }
 
 /** Mezcla lo que suena en una pista entre T0 y T1 (con ganancia y fades) → canales. */
