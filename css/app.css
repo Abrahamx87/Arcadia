@@ -769,3 +769,8 @@ a.sheet-item { color: inherit; text-decoration: none; }
 
 /* v0.48 · el menú va al inicio de la región y no se sale por la derecha */
 #rmenu-wrap { justify-content: flex-start; }
+
+/* ===== v0.49 · Negro profundo (OLED) y solo la pista seleccionada se pinta ===== */
+.track-row { background: #000; border-bottom-color: #000; }
+.track-row:not(.selected) .track-head { background: #000; }
+.lane { background: transparent; }

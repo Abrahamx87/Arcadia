@@ -17,8 +17,14 @@ import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
 const MIN_PPS = 6, MAX_PPS = 320; // zoom: píxeles por segundo
 // Zoom en vivo (pellizco): ver liveZoomStart
 const live = { on: false, rows: [], rulerCv: null, vl0: 0, W: 0 };
-const COLORS = ['#FF4D6D', '#FFB020', '#4DD68A', '#3DB8FF', '#B26BFF', '#FF7A3D',
-  '#2EE6D0', '#FF5CC8', '#C6F432', '#7C8CFF', '#FFD84D', '#FF8FA3'];
+// Colores vivos, como BandLab (saturados al 100 %). Los proyectos viejos guardan los colores de antes:
+// VIVID los convierte al dibujar, así todo se ve igual de vivo sin cambiar tus proyectos.
+const COLORS = ['#FF2D55', '#FFB800', '#00C46A', '#2F91FE', '#B400FF', '#FF5A1F',
+  '#00D1C1', '#FF2DB4', '#9BE11E', '#5B5BFF', '#FFD400', '#F02C17'];
+const VIVID = { '#FF4D6D': '#FF2D55', '#FFB020': '#FFB800', '#4DD68A': '#00C46A', '#3DB8FF': '#2F91FE', '#B26BFF': '#B400FF',
+  '#FF7A3D': '#FF5A1F', '#2EE6D0': '#00D1C1', '#FF5CC8': '#FF2DB4', '#C6F432': '#9BE11E', '#7C8CFF': '#5B5BFF', '#FFD84D': '#FFD400', '#FF8FA3': '#F02C17' };
+/** Color con el que se DIBUJA una pista (vivo). */
+const vc = (hex) => VIVID[String(hex).toUpperCase()] || hex;
 const TYPES = {
   VOCAL: { label: 'Voz', icon: 'ic-mic' },
   INSTRUMENTAL: { label: 'Instrumental', icon: 'ic-note' },
@@ -27,7 +33,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.48';
+const VERSION = '0.49';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -72,7 +78,7 @@ const lead = () => Math.max(40, Math.round(($('#timeline').clientWidth - headerW
 
 // ---------- Modelos ----------
 function nextColor(project) {
-  const used = project.tracks.map((t) => t.color);
+  const used = project.tracks.map((t) => vc(t.color));
   return COLORS.find((c) => !used.includes(c)) || COLORS[project.tracks.length % COLORS.length];
 }
 function makeTrack(project, type, name) {
@@ -379,20 +385,21 @@ function renderStudio() {
       const sel = S.sel.regionId === r.id;
       const msel = !sel && S.multi && S.multi.includes(r.id);
       return `<div class="region ${sel ? 'selected' : ''} ${msel ? 'msel' : ''} ${loading ? 'loading' : ''} ${r.length * scale < 90 ? 'narrow' : ''}" data-region="${r.id}" data-track="${t.id}"
-        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(t.color, 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel && !(S.multi && S.multi.length > 1) ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}</div>`;
+        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(vc(t.color), 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel && !(S.multi && S.multi.length > 1) ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}</div>`;
     }).join('');
     // Como en BandLab: cada pista tiene su fondo del mismo color (oscuro) de lado a lado,
     // y antes del inicio de la canción se ve su nombre con el botón +Fx.
-    return `<div class="track-row ${selected ? 'selected' : ''}" style="--row:${shade(t.color, selected ? 0.34 : 0.24)}">
+    // Como BandLab: solo la pista seleccionada se pinta de su color; las demás quedan en negro puro.
+    return `<div class="track-row ${selected ? 'selected' : ''}" style="--row:${selected ? shade(vc(t.color), 0.2) : '#000'}">
       <div class="track-head" data-head="${t.id}" aria-label="${esc(t.name)}">
-        <svg class="i" style="color:${t.color};opacity:${dim ? 0.4 : 1}"><use href="#${TYPES[t.type]?.icon || 'ic-wave'}"/></svg>
+        <svg class="i" style="color:${vc(t.color)};opacity:${dim ? 0.4 : 1}"><use href="#${TYPES[t.type]?.icon || 'ic-wave'}"/></svg>
         ${selected ? `<button class="head-del" data-delhead="${t.id}" aria-label="Eliminar pista ${esc(t.name)}">${icon('ic-delete')}</button>`
           : t.muted || t.solo ? `<span class="ms-badge">${t.muted ? '<b style="color:var(--mute)">M</b>' : ''}${t.solo ? '<b style="color:var(--solo)">S</b>' : ''}</span>` : ''}
       </div>
       <div class="lane" data-lane="${t.id}" style="width:${width}px">
-        <div class="lane-label" style="color:${t.color}">
+        <div class="lane-label" style="color:${vc(t.color)}">
           <span class="ll-name">${esc(t.name)}</span>
-          <button class="ll-fx" data-llfx="${t.id}" style="background:${shade(t.color, 0.55)};color:${fxOn ? t.color : 'var(--text)'}">${fxOn ? `<i>Fx</i> ${esc(t.presetName || 'Personalizado')}` : '+<i>Fx</i>'}</button>
+          <button class="ll-fx" data-llfx="${t.id}" style="background:${shade(vc(t.color), 0.55)};color:${fxOn ? vc(t.color) : 'var(--text)'}">${fxOn ? `<i>Fx</i> ${esc(t.presetName || 'Personalizado')}` : '+<i>Fx</i>'}</button>
         </div>
         ${regions}
         ${S.recording && S.recording.trackId === t.id ? `<div class="rec-region" id="rec-region" style="left:${S.recording.start * scale}px;width:0"></div>` : ''}
@@ -480,7 +487,7 @@ function setupWaveTiles(p, scale) {
     const el = document.querySelector(`[data-region="${r.id}"]`);
     if (!el || !engine.peaks.has(r.audioId)) return;
     const w = Math.max(3, r.length * scale);
-    tileRegs.push({ r, el, color: t.color, w, n: Math.ceil(w / TILE), made: new Map() });
+    tileRegs.push({ r, el, color: vc(t.color), w, n: Math.ceil(w / TILE), made: new Map() });
   }));
   ensureTiles(true);
 }
@@ -1004,7 +1011,7 @@ function liveZoomStart() {
       const el = lane.querySelector(`[data-region="${r.id}"]`);
       return {
         r, alpha: el ? parseFloat(el.style.opacity || '1') : 1, sel: S.sel.regionId === r.id,
-        top: el ? el.offsetTop : 0, h: el ? el.clientHeight : H, bg: shade(t.color, 0.5),
+        top: el ? el.offsetTop : 0, h: el ? el.clientHeight : H, bg: shade(vc(t.color), 0.5),
       };
     });
     live.rows.push({ t, cv, ctx: cv.getContext('2d'), regs });
@@ -1041,7 +1048,7 @@ function liveZoomFrame(scale, pos) {
         const from = Math.max(0, -x);
         ctx.save();
         ctx.translate(x + from, 0);
-        paintWave(ctx, Wd - Math.max(0, x), hd, r, row.t.color, from, r.length / (w * dpr), y);
+        paintWave(ctx, Wd - Math.max(0, x), hd, r, vc(row.t.color), from, r.length / (w * dpr), y);
         ctx.restore();
       }
       if (g.sel) {
@@ -1267,7 +1274,7 @@ function fullWaveTiles(el, track, r, dur) {
     const cv = document.createElement('canvas');
     cv.width = 1; cv.height = 1;
     const tw = Math.min(TILE, wfull - x0);
-    cv._wave = { r: full, color: track.color, x0, tw, w: wfull };
+    cv._wave = { r: full, color: vc(track.color), x0, tw, w: wfull };
     cv._gx = (r.start - r.offset) * scale + x0 + headerW() + lead(); // posición en la pantalla de scroll
     cv.style.width = tw + 'px';
     el.appendChild(cv);
@@ -1981,7 +1988,7 @@ function trackSheet(trackId) {
     el.innerHTML = sheetHead(`<span style="color:${t.color}">●</span> ${esc(t.name)}`) + `<div class="sheet-body">
       <div class="field"><label>Nombre</label><input class="text-input" id="t-name" value="${esc(t.name)}" maxlength="40"></div>
       <div class="field"><label>Color</label><div class="swatches">
-        ${COLORS.map((c) => `<button class="swatch ${c === t.color ? 'on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}
+        ${COLORS.map((c) => `<button class="swatch ${c === vc(t.color) ? 'on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}
       </div></div>
       ${rangeField('Volumen', 'vol', 0, 1.5, 0.01, t.volume, volToDb(t.volume) + ' dB')}
       ${rangeField('Paneo', 'pan', -1, 1, 0.02, t.pan, fmtPan(t.pan))}
@@ -2105,7 +2112,7 @@ function renderMixer() {
   const scroll = panel.scrollTop;
   panel.innerHTML = p.tracks.map((t, i) => `
     <div class="mix-row ${t.muted ? 'muted' : ''}" style="--i:${i}">
-      <div class="mix-card" style="background:${t.color}">
+      <div class="mix-card" style="background:${vc(t.color)}">
         <div class="mc-top">
           <span class="mc-num">${i + 1}</span>
           <span class="mc-name">${esc(t.name)}</span>
@@ -2120,7 +2127,7 @@ function renderMixer() {
           </div>
         </div>
       </div>
-      <button class="mix-icon" data-mhead="${t.id}" style="color:${t.color}">${icon(TYPES[t.type]?.icon || 'ic-other')}</button>
+      <button class="mix-icon" data-mhead="${t.id}" style="color:${vc(t.color)}">${icon(TYPES[t.type]?.icon || 'ic-other')}</button>
     </div>`).join('') + `<div class="mix-row" style="--i:${p.tracks.length}"><button class="mix-master level" data-a="automix">${icon('ic-sparkle', 'sm')}Mezcla automática</button><button class="mix-master" data-a="level">Nivelar volumen</button><button class="mix-master" data-a="master">Volumen general · ${volToDb(p.masterVolume ?? 1)} dB</button></div>`;
   panel.scrollTop = scroll;
   paintRanges(panel);
