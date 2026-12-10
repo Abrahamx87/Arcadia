@@ -27,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.43';
+const VERSION = '0.44';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -399,11 +399,18 @@ function renderStudio() {
       </div>
     </div>`;
   }).join('');
+  const rm = $('#rmenu'); if (rm) document.body.appendChild(rm);   // se saca antes de redibujar las pistas
   $('#tracks').innerHTML = rows || '<div class="empty" style="position:sticky;left:0;width:100vw">Este proyecto está vacío.<br>Toca el micrófono para grabar tu voz o <b>Importar</b> para subir tus pistas de IA.</div>';
 
   // Formas de onda en alta resolución, por partes y solo las que se ven
   setupWaveTiles(p, scale);
-  fracEls = [...document.querySelectorAll('#tracks .lane'), $('#ruler')];
+  // El menú flotante vive DENTRO de lo que se desplaza: se mueve junto con las pistas (sin trabarse)
+  const layer = document.createElement('div');
+  layer.id = 'menu-layer';
+  layer.innerHTML = '<div id="rmenu-wrap"></div>';
+  $('#tracks').appendChild(layer);
+  $('#rmenu-wrap').appendChild($('#rmenu'));
+  fracEls = [...document.querySelectorAll('#tracks .lane'), $('#ruler'), layer];
   fracNow = 0;
   if (engine.playing && playBase !== null) { const f = playBase - engine.visualPosition() * scale; fracNow = NaN; setFrac(f); }
   layoutPlayhead();
@@ -892,7 +899,7 @@ function tick() {
   if (!engine.playing || !S.project || player.project) { raf = 0; return; }
   updatePlayhead(true, engine.visualPosition());
   if (++tickN % 12 === 0) { ensureTiles(); ensureRuler(); }
-  if (tickN % 3 === 0 && S.sel.regionId) placeMenu();   // el menú sigue a la región mientras la canción avanza                // mientras suena, se van preparando los pedazos de adelante
+  // (el menú flotante se mueve solo con las pistas)
   if (S.recording) {
     const rr = $('#rec-region');
     if (rr) rr.style.width = Math.max(0, (engine.position - S.recording.start) * pps()) + 'px';
@@ -1650,29 +1657,28 @@ function placeMenu() {
   const m = $('#rmenu');
   const ids = selectedIds();
   const show = ids.length && !S.cut && !S.panel && !(drag && drag.moved) && !trim && !live.on && !!S.project;
-  if (!show) { m.classList.add('hidden'); closeMore(); return; }
-  const el = document.querySelector(`[data-region="${S.sel.regionId || ids[0]}"]`);
-  if (!el) { m.classList.add('hidden'); return; }
+  const el = show && document.querySelector(`[data-region="${S.sel.regionId || ids[0]}"]`);
+  const wrap = $('#rmenu-wrap');
+  if (!el || !wrap) { m.classList.add('hidden'); closeMore(); return; }
+  const wasHidden = m.classList.contains('hidden');
   m.classList.remove('hidden');
   m.querySelector('[data-act="dup"]').hidden = ids.length > 1;
   m.querySelector('.rm-count').textContent = ids.length > 1 ? String(ids.length) : '';
-  const tl = $('#timeline').getBoundingClientRect(), rr = el.getBoundingClientRect();
-  const visL = Math.max(rr.left, tl.left + headerW()), visR = Math.min(rr.right, tl.right);
-  if (visR < visL - 4 || rr.bottom < tl.top || rr.top > tl.bottom) { m.style.visibility = 'hidden'; return; }
-  m.style.visibility = '';
-  const mw = m.offsetWidth, mh = m.offsetHeight;
-  let x = (visL + visR) / 2 - mw / 2;
-  x = clamp(x, 8, innerWidth - mw - 8);
-  let y = rr.top - mh - 8;
-  if (y < tl.top + 4) y = rr.bottom + 8;
-  if (y + mh > tl.bottom) y = Math.max(tl.top + 4, rr.top + 6);
-  m.style.transform = `translate3d(${Math.round(x)}px,${Math.round(y)}px,0)`;
-  if (!$('#rmore').classList.contains('hidden')) placeMore();
+  // Caja del tamaño de la región (en coordenadas de las pistas); el menú va centrado y "pegado" a la
+  // pantalla con position: sticky, así siempre se ve aunque la región sea larga.
+  const tr = $('#tracks').getBoundingClientRect(), rr = el.getBoundingClientRect();
+  const mh = m.offsetHeight || 46;
+  const row = el.closest('.track-row');
+  const first = row && row === row.parentElement.querySelector('.track-row');
+  const top = rr.top - tr.top + (first ? rr.height + 8 : -mh - 8);
+  wrap.style.cssText = `left:${rr.left - tr.left - fracNow}px;top:${top}px;width:${Math.max(rr.width, 1)}px;--hw:${headerW()}px`;
+  if (wasHidden) { m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop'); }
 }
 let placeRaf = 0;
 function schedulePlaceMenu() { if (!placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; placeMenu(); }); }
 addEventListener('resize', schedulePlaceMenu);
-$('#timeline').addEventListener('scroll', schedulePlaceMenu, { passive: true });
+// al desplazarte ya no hay que recolocar el menú (se mueve solo); solo se cierra la lista de ⋮
+$('#timeline').addEventListener('scroll', () => { if (!$('#rmore').classList.contains('hidden')) closeMore(); }, { passive: true });
 
 function openMore() {
   const ids = selectedIds(); if (!ids.length) return;

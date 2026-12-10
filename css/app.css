@@ -733,3 +733,29 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .rp-row { flex-wrap: wrap; }
 .rp-row .wheel { flex: 0 0 100%; order: -1; height: 58px; }
 .rp-row .rp-step { flex: 1; }
+
+/* ===== v0.44 · Menú flotante más fino y pegado a las pistas (se mueve con ellas, sin trabarse) ===== */
+#menu-layer { position: absolute; left: 0; top: 0; width: 100%; height: 0; z-index: 6; pointer-events: none; }
+#rmenu-wrap { position: absolute; display: flex; justify-content: center; }
+#rmenu-wrap .rmenu { position: sticky; left: calc(var(--hw, 64px) + 8px); right: 8px; transform: none !important; will-change: auto; pointer-events: auto; }
+.rmenu { gap: 0; padding: 3px; border-radius: 999px; background: rgba(30, 30, 38, .86);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid rgba(255,255,255,.09); box-shadow: 0 6px 18px rgba(0,0,0,.42), 0 1px 0 rgba(255,255,255,.04) inset; }
+.rmenu button { width: 42px; height: 38px; border-radius: 999px; color: rgba(255,255,255,.92); transition: background .12s; }
+.rmenu button svg.i { width: 20px; height: 20px; }
+.rmenu button:active { background: rgba(255,255,255,.12); }
+.rmenu .rm-more { background: transparent; margin-left: 2px; position: relative; }
+.rmenu .rm-more::before { content: ""; position: absolute; left: -2px; top: 9px; bottom: 9px; width: 1px; background: rgba(255,255,255,.14); }
+.rmenu [data-act="del"] { color: #ff8f8f; }
+.rm-count { top: 0; right: 0; }
+.rmenu.pop { animation: rmpop .16s cubic-bezier(.2,.9,.3,1.2); }
+@keyframes rmpop { from { opacity: 0; transform: translateY(4px) scale(.94); } to { opacity: 1; transform: none; } }
+.rmore { min-width: 230px; padding: 5px; border-radius: 18px; background: rgba(30, 30, 38, .92);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid rgba(255,255,255,.09); box-shadow: 0 14px 36px rgba(0,0,0,.55); animation: rmpop .14s ease-out; }
+.rmore button { min-height: 46px; font-size: 15px; gap: 12px; border-radius: 13px; }
+.rmore button + button { border-top: 1px solid rgba(255,255,255,.06); border-radius: 0; }
+.rmore button:first-child { border-radius: 13px 13px 0 0; } .rmore button:last-child { border-radius: 0 0 13px 13px; }
+.rmore button:only-child { border-radius: 13px; }
+.rmore svg.i { opacity: .85; }
+@media (prefers-reduced-motion: reduce) { .rmenu.pop, .rmore { animation: none; } }
