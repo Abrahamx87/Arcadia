@@ -32,6 +32,15 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Guarda lo que Gradle descarga (así no se baja todo cada vez y no nos frena Maven Central)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-cap7-${{ runner.os }}-v1
+          restore-keys: gradle-cap7-${{ runner.os }}-
+
       - name: Versión
         id: ver
         run: |
@@ -80,7 +89,12 @@ jobs:
         working-directory: cap/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          # Si el servidor de librerías responde "demasiadas peticiones" (429), se espera y se reintenta
+          for intento in 1 2 3; do
+            ./gradlew assembleRelease --no-daemon --stacktrace && break
+            [ "$intento" = 3 ] && exit 1
+            echo "::warning::Falló el intento $intento, reintentando en 60 s…"; sleep 60
+          done
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Arcadia.apk"
           ls -lh "$GITHUB_WORKSPACE/Arcadia.apk"
           echo "APK_SHA256=$(sha256sum "$GITHUB_WORKSPACE/Arcadia.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
