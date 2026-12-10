@@ -291,6 +291,7 @@ export class Engine {
         src.buffer = buf;
         const g = ctx.createGain();
         g.gain.value = r.gain ?? 1;
+        scheduleFades(g.gain, r, when, skip, r.gain ?? 1);
         src.connect(g).connect(chain.input);
         src.start(exactTime(when, ctx.sampleRate), exactTime(offset, buf.sampleRate), Math.min(dur, buf.duration - offset));
         this.sources.push(src);
@@ -311,7 +312,7 @@ export class Engine {
   setRegionGain(regionId, gain) {
     const list = this.regionGains && this.regionGains.get(regionId);
     if (!list || !this.ctx) return;
-    list.forEach((g) => g.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01));
+    list.forEach((g) => { g.gain.cancelScheduledValues(this.ctx.currentTime); g.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01); });
   }
 
   stop() {
@@ -451,10 +452,51 @@ export class Engine {
         src.connect(g).connect(chain.input);
         const lat = trackLatency(t);
         const skip = Math.max(0, lat - r.start);   // compensación del compresor (ver play)
+        scheduleFades(g.gain, r, r.start - lat + skip, skip, r.gain ?? 1);
         src.start(exactTime(r.start - lat + skip, rate), exactTime(r.offset + skip, buf.sampleRate), Math.min(r.length - skip, buf.duration - r.offset - skip));
       });
     });
     return ctx.startRendering();
+  }
+}
+
+// ---------- Fade de entrada / salida de una región ----------
+/** Curva suave (seno): cómo sube el volumen en un fade de entrada (0 → 1). */
+const fadeCurve = (x) => Math.sin(Math.max(0, Math.min(1, x)) * Math.PI / 2);
+/** Cuánto suena la región en el segundo `local` (0 = su inicio), solo por sus fades. */
+export function fadeAt(r, local) {
+  let fi = r.fadeIn || 0, fo = r.fadeOut || 0;
+  if (fi + fo > r.length && fi + fo > 0) { const k = r.length / (fi + fo); fi *= k; fo *= k; } // si recortaste la región
+  let g = 1;
+  if (fi > 0 && local < fi) g *= fadeCurve(local / fi);
+  if (fo > 0 && local > r.length - fo) g *= fadeCurve((r.length - local) / fo);
+  return g;
+}
+/**
+ * Programa los fades en el control de volumen de la región. `when` = momento (reloj de audio) en que suena
+ * el segundo `skip` de la región (si arrancas a la mitad, `skip` > 0).
+ */
+export function scheduleFades(param, r, when, skip, base) {
+  let fi = r.fadeIn || 0, fo = r.fadeOut || 0;
+  if (fi + fo > r.length && fi + fo > 0) { const k = r.length / (fi + fo); fi *= k; fo *= k; }
+  if (!(fi > 0) && !(fo > 0)) return;
+  const N = 64;
+  const curve = (a, b, dur) => {
+    // de la posición local a → b, en dur segundos
+    const arr = new Float32Array(N);
+    for (let i = 0; i < N; i++) arr[i] = base * fadeAt(r, a + (b - a) * (i / (N - 1)));
+    return arr;
+  };
+  param.setValueAtTime(base * fadeAt(r, skip), when);
+  if (fi > 0 && skip < fi) {
+    const d = fi - skip;
+    param.setValueCurveAtTime(curve(skip, fi, d), when + 1e-4, d);
+  }
+  const foStart = r.length - fo;
+  if (fo > 0) {
+    const from = Math.max(skip, foStart, fi > 0 ? fi : 0);
+    const d = r.length - from;
+    if (d > 0.002) param.setValueCurveAtTime(curve(from, r.length, d), when + (from - skip) + 2e-4, d);
   }
 }
 

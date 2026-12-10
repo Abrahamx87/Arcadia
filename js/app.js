@@ -6,7 +6,7 @@ import * as native from './native.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
-import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat } from './engine.js';
+import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
@@ -27,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.42';
+const VERSION = '0.43';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -377,8 +377,9 @@ function renderStudio() {
     const regions = t.regions.map((r) => {
       const loading = !engine.buffers.has(r.audioId);
       const sel = S.sel.regionId === r.id;
-      return `<div class="region ${sel ? 'selected' : ''} ${loading ? 'loading' : ''} ${r.length * scale < 90 ? 'narrow' : ''}" data-region="${r.id}" data-track="${t.id}"
-        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(t.color, 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}</div>`;
+      const msel = !sel && S.multi && S.multi.includes(r.id);
+      return `<div class="region ${sel ? 'selected' : ''} ${msel ? 'msel' : ''} ${loading ? 'loading' : ''} ${r.length * scale < 90 ? 'narrow' : ''}" data-region="${r.id}" data-track="${t.id}"
+        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(t.color, 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel && !(S.multi && S.multi.length > 1) ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}</div>`;
     }).join('');
     // Como en BandLab: cada pista tiene su fondo del mismo color (oscuro) de lado a lado,
     // y antes del inicio de la canción se ve su nombre con el botón +Fx.
@@ -559,20 +560,21 @@ function paintWave(ctx, W, H, r, color, fromPx, secPerPx, y0 = 0) {
   const i0 = Math.max(0, Math.floor(tA / bucketSec) - 1), i1 = Math.min(arr.length - 1, Math.ceil(tB / bucketSec) + 1);
   const minBand = 0.5 * dpr;
   const xs = [], ys = [];
-  const ampOf = (m) => {
-    const g = m * gain;
+  const hasFade = (r.fadeIn || 0) > 0 || (r.fadeOut || 0) > 0;
+  const ampOf = (m, t) => {
+    const g = m * gain * (hasFade ? fadeAt(r, t - r.offset) : 1);
     // Ruiditos muy bajos (soplido, clic) se marcan un poquito para que no se escondan.
     const db = g > 0 ? 20 * Math.log10(g) : -120;
     const low = Math.min(1, Math.max(0, (db + 60) / 60)) * 0.12;
     return Math.max(minBand, Math.max(Math.min(1, g * norm), low) * half);
   };
-  xs.push(xa); ys.push(ampOf(arr[Math.max(0, Math.min(arr.length - 1, Math.floor(tA / bucketSec)))] || 0));
+  xs.push(xa); ys.push(ampOf(arr[Math.max(0, Math.min(arr.length - 1, Math.floor(tA / bucketSec)))] || 0, tA));
   for (let i = i0; i <= i1; i++) {
     const x = ((i + 0.5) * bucketSec - r.offset) / secPerPx - fromPx;
     if (x <= xa || x >= xb) continue;
-    xs.push(x); ys.push(ampOf(arr[i]));
+    xs.push(x); ys.push(ampOf(arr[i], (i + 0.5) * bucketSec));
   }
-  xs.push(xb); ys.push(ampOf(arr[Math.max(0, Math.min(arr.length - 1, Math.floor(tB / bucketSec)))] || 0));
+  xs.push(xb); ys.push(ampOf(arr[Math.max(0, Math.min(arr.length - 1, Math.floor(tB / bucketSec)))] || 0, tB));
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(xs[0], mid - ys[0]);
@@ -650,24 +652,26 @@ function fixCut() {
 function renderEditBar() {
   fixCut();
   const r = findRegion(S.sel.regionId);
-  if (S.gainEdit && (!r || r.region.id !== S.gainEdit.regionId)) S.gainEdit = null;
-  $('#gainbar').classList.toggle('hidden', !S.gainEdit);
-  if (S.gainEdit) { $('#editbar').classList.add('hidden'); $('#cutbar').classList.add('hidden'); paintGain(); return; }
+  if (S.multi) S.multi = S.multi.filter((id) => findRegion(id));
+  if (S.panel && !S.panel.orig.some((o) => findRegion(o.id))) { S.panel = null; panelWheel = null; }
+  $('#rpanel').classList.toggle('hidden', !S.panel);
+  document.body.classList.toggle('editing', !!r || !!(S.multi && S.multi.length));
+  $('#editbar').classList.add('hidden');            // la barra vieja ya no se usa: ahora es el menú flotante
+  if (S.panel) { $('#cutbar').classList.add('hidden'); $('#pastebar').classList.add('hidden'); placeMenu(); return; }
   if (S.cut && (!r || r.region.id !== S.cut.regionId)) S.cut = null;
   if (S.cut && r) { S.cut.trackId = r.track.id; S.cut.absA = r.region.start + S.cut.a; S.cut.absB = r.region.start + S.cut.b; }
-  $('#editbar').classList.toggle('hidden', !r || !!S.cut);
+  placeMenu();
   $('#cutbar').classList.toggle('hidden', !S.cut);
   document.body.classList.toggle('cutting', !!S.cut);
-  document.body.classList.toggle('editing', !!r);
   if (r) $('#region-label').textContent = r.region.name;
   renderPasteBar();
 }
 function renderPasteBar() {
-  const show = !!(S.clip && S.project && !S.cut && !S.gainEdit);
+  const show = !!(S.clip && S.project && !S.cut && !S.panel);
   $('#pastebar').classList.toggle('hidden', !show);
   if (!show) return;
   const t = pasteTarget();
-  $('#paste-what').textContent = `«${S.clip.region.name}»${t ? ` → ${t.name}` : ''}`;
+  $('#paste-what').textContent = S.clip.many ? `«${S.clip.region.name}» → en sus pistas` : `«${S.clip.region.name}»${t ? ` → ${t.name}` : ''}`;
 }
 
 // =====================================================================
@@ -760,10 +764,12 @@ async function applyCut(kind) {
       const dst = Math.round((from - T0) * sr), len = Math.min(n - dst, Math.round((to - from) * sr));
       const srcAt = Math.round((r.offset + (from - r.start)) * sr);
       const g = r.gain ?? 1;
+      const fades = (r.fadeIn || 0) > 0 || (r.fadeOut || 0) > 0;
+      const local0 = from - r.start;
       for (let c = 0; c < chCount; c++) {
         const d = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1));
         const o = chans[c];
-        for (let i = 0; i < len && srcAt + i < d.length; i++) o[dst + i] += d[srcAt + i] * g;
+        for (let i = 0; i < len && srcAt + i < d.length; i++) o[dst + i] += d[srcAt + i] * g * (fades ? fadeAt(r, local0 + i / sr) : 1);
       }
     }
     // 2) el efecto, sobre la ventana
@@ -782,8 +788,8 @@ async function applyCut(kind) {
       for (const r of track.regions) {
         const end = r.start + r.length;
         if (end <= T0 + 1e-6 || r.start >= T1 - 1e-6) { out.push(r); continue; }
-        if (r.start < T0 - 1e-6) out.push({ ...clone(r), length: T0 - r.start });            // pedazo de antes (misma id)
-        if (end > T1 + 1e-6) out.push({ ...clone(r), id: uid(), start: T1, offset: r.offset + (T1 - r.start), length: end - T1 }); // pedazo de después
+        if (r.start < T0 - 1e-6) out.push(splitPieces(r, T0 - r.start)[0]);   // pedazo de antes (misma id)
+        if (end > T1 + 1e-6) out.push(splitPieces(r, T1 - r.start)[1]);       // pedazo de después
       }
       out.push(patchRegion);
       track.regions = out;
@@ -885,7 +891,8 @@ function tick() {
   // Solo el estudio usa este ciclo: si ya no hay proyecto abierto (o suena el reproductor de la biblioteca), se detiene.
   if (!engine.playing || !S.project || player.project) { raf = 0; return; }
   updatePlayhead(true, engine.visualPosition());
-  if (++tickN % 12 === 0) { ensureTiles(); ensureRuler(); }                // mientras suena, se van preparando los pedazos de adelante
+  if (++tickN % 12 === 0) { ensureTiles(); ensureRuler(); }
+  if (tickN % 3 === 0 && S.sel.regionId) placeMenu();   // el menú sigue a la región mientras la canción avanza                // mientras suena, se van preparando los pedazos de adelante
   if (S.recording) {
     const rr = $('#rec-region');
     if (rr) rr.style.width = Math.max(0, (engine.position - S.recording.start) * pps()) + 'px';
@@ -905,7 +912,7 @@ function startPlayback() {
   playBase = $('#timeline').scrollLeft;
   engine.play(S.project, engine.position);
   $('#play-icon').setAttribute('href', '#ic-pause');
-  if (S.gainEdit) gainPlayIcon();
+  if (S.panel) panelPlayIcon();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(tick);
 }
@@ -913,7 +920,7 @@ function stopPlayback() {
   const pos = engine.stop();
   settleScroll(pos);
   $('#play-icon').setAttribute('href', '#ic-play');
-  if (S.gainEdit) gainPlayIcon();
+  if (S.panel) panelPlayIcon();
   cancelAnimationFrame(raf);
   updatePlayhead();
 }
@@ -983,13 +990,14 @@ function liveZoomStart() {
       const el = lane.querySelector(`[data-region="${r.id}"]`);
       return {
         r, alpha: el ? parseFloat(el.style.opacity || '1') : 1, sel: S.sel.regionId === r.id,
-        top: el ? el.offsetTop : 0, h: el ? el.clientHeight : H, bg: el ? el.style.background : shade(t.color, 0.5),
+        top: el ? el.offsetTop : 0, h: el ? el.clientHeight : H, bg: shade(t.color, 0.5),
       };
     });
     live.rows.push({ t, cv, ctx: cv.getContext('2d'), regs });
   });
   $('#tracks').classList.add('live-zoom');
   $('#ruler').classList.add('live-zoom');
+  placeMenu();
   live.rulerCv = document.createElement('canvas');
   live.rulerCv.className = 'lv-ruler';
   $('#ruler').appendChild(live.rulerCv);
@@ -1022,7 +1030,13 @@ function liveZoomFrame(scale, pos) {
         paintWave(ctx, Wd - Math.max(0, x), hd, r, row.t.color, from, r.length / (w * dpr), y);
         ctx.restore();
       }
-      if (g.sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * dpr; ctx.stroke(); }
+      if (g.sel) {
+        // el contorno blanco de la seleccionada se dibuja sobre la caja (no sobre la onda)
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * dpr;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, y, wd, hd, Math.min(rad, wd / 2)); else ctx.rect(x, y, wd, hd);
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -1180,12 +1194,18 @@ $('#tracks').addEventListener('click', (e) => {
     return;
   }
   if (e.target.closest('[data-trim]') || trim || e.target.closest('[data-cut]') || cutDrag) return;
+  if (longPressed) { longPressed = false; return; }
   const reg = e.target.closest('[data-region]');
-  if (reg) { S.sel = { trackId: reg.dataset.track, regionId: reg.dataset.region }; renderStudio(); return; }
+  if (reg) {
+    const id = reg.dataset.region;
+    // tocar una que ya está en la selección múltiple la vuelve la principal; tocar otra empieza de nuevo
+    if (!(S.multi && S.multi.includes(id))) S.multi = [];
+    S.sel = { trackId: reg.dataset.track, regionId: id }; renderStudio(); return;
+  }
   const lane = e.target.closest('[data-lane]');
   if (lane) {
-    const changed = S.sel.regionId || S.sel.trackId !== lane.dataset.lane;
-    S.sel = { trackId: lane.dataset.lane, regionId: null };
+    const changed = S.sel.regionId || S.sel.trackId !== lane.dataset.lane || (S.multi && S.multi.length);
+    S.sel = { trackId: lane.dataset.lane, regionId: null }; S.multi = [];
     if (changed) renderStudio();
   }
 });
@@ -1246,6 +1266,7 @@ function moveTrim(e) {
   const t = trim, scale = pps();
   const dx = e.clientX - t.x0;
   if (!t.moved && Math.abs(dx) < 3) return;
+  if (!t.moved) $('#rmenu').classList.add('hidden');
   t.moved = true;
   const MIN = 0.05; // lo más chiquita que puede quedar (50 ms)
   const beat = 60 / S.project.bpm;
@@ -1278,6 +1299,36 @@ function endTrim() {
   else renderStudio();
 }
 
+// Dejar presionada una región (medio segundo) la suma a la selección: así seleccionas varias (como BandLab)
+let longPressed = false, lpTimer = 0, lpAt = null;
+function cancelLongPress() { clearTimeout(lpTimer); lpTimer = 0; lpAt = null; }
+$('#tracks').addEventListener('pointerdown', (e) => {
+  const reg = !S.cut && !S.recording && e.target.closest('[data-region]');
+  cancelLongPress();
+  if (!reg || e.target.closest('[data-trim]') || pinch) return;
+  lpAt = { x: e.clientX, y: e.clientY };
+  lpTimer = setTimeout(() => {
+    lpTimer = 0;
+    if (drag && drag.moved) return;
+    if (drag) { drag.el.releasePointerCapture?.(e.pointerId); drag = null; }
+    const id = reg.dataset.region;
+    const cur = selectedIds();
+    let next;
+    if (cur.includes(id)) next = cur.filter((x) => x !== id);
+    else next = [...cur, id];
+    S.multi = next.length > 1 ? next : [];
+    S.sel = next.length ? { trackId: findRegion(next.includes(S.sel.regionId) ? S.sel.regionId : next[0]).track.id, regionId: next.includes(S.sel.regionId) ? S.sel.regionId : next[0] } : { trackId: reg.dataset.track, regionId: null };
+    longPressed = true; setTimeout(() => { longPressed = false; }, 700);
+    try { navigator.vibrate && navigator.vibrate(25); } catch (er) {}
+    renderStudio();
+    toast(next.length > 1 ? `${next.length} regiones seleccionadas · deja presionada otra para sumarla` : 'Región seleccionada');
+  }, 480);
+}, true);
+$('#tracks').addEventListener('pointermove', (e) => {
+  if (lpAt && Math.hypot(e.clientX - lpAt.x, e.clientY - lpAt.y) > 9) cancelLongPress();
+}, true);
+['pointerup', 'pointercancel'].forEach((ev) => $('#tracks').addEventListener(ev, cancelLongPress, true));
+
 $('#tracks').addEventListener('pointerdown', (e) => {
   if (S.recording) return;
   const ch = S.cut && e.target.closest('[data-cut]');
@@ -1285,10 +1336,18 @@ $('#tracks').addEventListener('pointerdown', (e) => {
   if (S.cut && e.target.closest('.region.selected')) return; // en modo pedacito la región no se mueve
   const knob = e.target.closest('[data-trim]');
   if (knob) { e.stopPropagation(); startTrim(e, knob); return; }
-  const el = e.target.closest('.region.selected');
+  const el = e.target.closest('.region.selected, .region.msel');
   if (!el) return;
   const found = findRegion(el.dataset.region);
   if (!found) return;
+  const ids = selectedIds();
+  if (ids.length > 1) {
+    // varias seleccionadas: se mueven juntas (de lado)
+    const group = ids.map((id) => { const f = findRegion(id); return { ...f, el: document.querySelector(`[data-region="${id}"]`), start0: f.region.start }; });
+    drag = { group, el, region: found.region, track: found.track, x0: e.clientX, y0: e.clientY, start0: found.region.start, moved: false, newStart: found.region.start, minStart: Math.min(...group.map((g) => g.start0)) };
+    el.setPointerCapture(e.pointerId);
+    return;
+  }
   const rows = [...document.querySelectorAll('#tracks .track-row')];
   const srcRow = el.closest('.track-row');
   drag = { el, region: found.region, track: found.track, x0: e.clientX, y0: e.clientY, start0: found.region.start, moved: false,
@@ -1300,12 +1359,23 @@ $('#tracks').addEventListener('pointermove', (e) => {
   if (trim) return moveTrim(e);
   if (!drag) return;
   const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+  if (drag.group) {
+    if (!drag.moved && Math.abs(dx) < 5) return;
+    if (!drag.moved) { drag.moved = true; drag.group.forEach((g) => g.el && g.el.classList.add('dragging')); placeMenu(); }
+    let d = dx / pps();
+    if (S.settings.snap) { const beat = 60 / S.project.bpm; d = Math.round((drag.start0 + d) / beat) * beat - drag.start0; }
+    d = Math.max(-drag.minStart, d);
+    drag.delta = d;
+    drag.group.forEach((g) => { if (g.el) g.el.style.left = (g.start0 + d) * pps() + 'px'; });
+    return;
+  }
   if (!drag.moved && Math.abs(dx) < 5 && Math.abs(dy) < 12) return;
   if (!drag.moved) {
     drag.moved = true;
     drag.el.classList.add('dragging');
     drag.srcRow.classList.add('drag-src');      // la región se dibuja encima de las demás pistas
     showDragBand(drag);
+    placeMenu();
   }
   let s = Math.max(0, drag.start0 + dx / pps());
   if (S.settings.snap) { const beat = 60 / S.project.bpm; s = Math.round(s / beat) * beat; }
@@ -1335,7 +1405,23 @@ const endDrag = () => {
   if (trim) return endTrim();
   if (!drag) return;
   const d = drag;
-  setTimeout(() => { drag = null; }, 0);
+  setTimeout(() => { drag = null; placeMenu(); }, 0);
+  if (d.group) {
+    d.group.forEach((g) => g.el && g.el.classList.remove('dragging'));
+    if (!d.moved || !d.delta) return;
+    const set = new Set(d.group.map((g) => g.region.id));
+    commit(() => {
+      d.group.forEach((g) => { g.region.start = g.start0 + d.delta; });
+      // en cada pista, lo que quede debajo de las movidas se recorta (nunca suenan dos cosas encimadas)
+      for (const t of new Set(d.group.map((g) => g.track))) {
+        const moved = d.group.filter((x) => x.track === t).map((x) => x.region);
+        let others = t.regions.filter((x) => !set.has(x.id));
+        for (const r of moved) others = clearRange(others, r.start, r.start + r.length);
+        t.regions = [...others, ...moved];
+      }
+    });
+    return;
+  }
   d.el.classList.remove('dragging');
   d.srcRow.classList.remove('drag-src');
   d.el.style.transform = '';
@@ -1367,66 +1453,343 @@ function tapFeedback() { try { navigator.vibrate && navigator.vibrate(12); } cat
 $('#r-close').addEventListener('click', () => { S.sel.regionId = null; renderStudio(); });
 $('#r-fx').addEventListener('click', enterCut);
 
-// ---------- Ganancia de una región (como BandLab): sube o baja el volumen solo de ese pedazo ----------
-const GAIN_MIN = -30, GAIN_MAX = 15;
-const toDb = (g) => (g > 0 ? 20 * Math.log10(g) : GAIN_MIN);
-const fromDb = (db) => Math.pow(10, db / 20);
-function paintGain() {
-  const f = findRegion(S.gainEdit.regionId); if (!f) return;
-  const db = toDb(f.region.gain ?? 1);
-  const inp = $('#gain-range');
-  inp.value = db.toFixed(1);
-  $('#gain-db').textContent = `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`;
-  const pct = ((db - GAIN_MIN) / (GAIN_MAX - GAIN_MIN)) * 100;
-  inp.style.background = `linear-gradient(90deg, #34d399 ${pct}%, #2a2a33 ${pct}%)`;
-  gainPlayIcon();
+// ---------- Rueda de precisión (como el selector de BandLab): arrastras y el número cambia fino ----------
+/**
+ * Regla que se desliza con el dedo: cada décima de dB (o centésima de segundo) son varios píxeles,
+ * así es fácil caer EXACTO en −6.8. Devuelve { set(v) }.
+ */
+function makeWheel(host, { min, max, step, pxPerUnit, minor, major, label, value, onChange }) {
+  host.innerHTML = '<canvas></canvas><i class="wheel-mark"></i>';
+  const cv = host.querySelector('canvas');
+  let v = value, drag = null;
+  const q = (x) => Math.round(clamp(x, min, max) / step) * step;
+  function draw() {
+    const W = host.clientWidth, H = host.clientHeight, dpr = DPR();
+    if (!W) return;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, W, H);
+    c.font = '500 11px Inter, system-ui, sans-serif'; c.textAlign = 'center';
+    const span = W / 2 / pxPerUnit;
+    for (let u = Math.ceil((v - span) / minor) * minor; u <= v + span; u += minor) {
+      if (u < min - 1e-9 || u > max + 1e-9) continue;
+      const x = W / 2 + (u - v) * pxPerUnit;
+      const isMajor = Math.abs(u / major - Math.round(u / major)) < 1e-6;
+      c.strokeStyle = isMajor ? '#d4d4dc' : '#5a5a66';
+      c.lineWidth = isMajor ? 1.5 : 1;
+      c.beginPath(); c.moveTo(x, isMajor ? 8 : 16); c.lineTo(x, H - 18); c.stroke();
+      if (isMajor) { c.fillStyle = '#a0a0ab'; c.fillText(label(u), x, H - 4); }
+    }
+  }
+  host.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, v }; host.setPointerCapture(e.pointerId); });
+  host.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const nv = q(drag.v - (e.clientX - drag.x) / pxPerUnit);
+    if (nv !== v) { v = nv; draw(); onChange(v); }
+  });
+  const up = () => { drag = null; };
+  host.addEventListener('pointerup', up); host.addEventListener('pointercancel', up);
+  new ResizeObserver(draw).observe(host);
+  return { set(x) { v = q(x); draw(); }, get value() { return v; } };
+}
+/** Botón que repite mientras lo mantienes apretado (cada vez más rápido). */
+function holdRepeat(btn, fn) {
+  let t = 0, n = 0;
+  const stop = () => { clearTimeout(t); t = 0; };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); n = 0; fn();
+    const go = () => { n++; fn(); t = setTimeout(go, n < 6 ? 140 : n < 20 ? 70 : 30); };
+    t = setTimeout(go, 380);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, stop));
+}
+
+// ---------- Panel de región: Ganancia y Fade ----------
+const GAIN_MIN = -40, GAIN_MAX = 18;
+const toDb = (g) => (g > 0 ? Math.max(GAIN_MIN, 20 * Math.log10(g)) : GAIN_MIN);
+const fromDb = (db) => (db <= GAIN_MIN ? 0 : Math.pow(10, db / 20));
+const fmtDb = (db) => (db <= GAIN_MIN ? '−∞ dB' : `${db > 0.04 ? '+' : db < -0.04 ? '−' : ''}${Math.abs(db).toFixed(1)} dB`);
+const fmtSec = (x) => (x < 1 ? `${Math.round(x * 1000)} ms` : `${x.toFixed(2)} s`);
+/** Regiones que edita el panel: la seleccionada, o todas las de la selección múltiple. */
+function panelRegions() { return selectedIds().map((id) => findRegion(id)).filter(Boolean); }
+let panelWheel = null;
+function openPanel(kind) {
+  const list = panelRegions(); if (!list.length) return;
+  closeMore();
+  S.panel = { kind, side: 'in', orig: list.map((f) => ({ id: f.region.id, gain: f.region.gain ?? 1, fadeIn: f.region.fadeIn || 0, fadeOut: f.region.fadeOut || 0 })) };
+  const el = $('#rpanel');
+  const many = list.length > 1 ? ` · ${list.length} regiones` : '';
+  if (kind === 'gain') {
+    el.innerHTML = `<div class="rp-top"><button class="rp-icon" id="rp-play" aria-label="Escuchar">${icon('ic-play', 'sm')}</button>
+        <div class="rp-title"><small>Ganancia${many}</small><button class="rp-val" id="rp-val" aria-label="Escribir el valor"></button></div>
+        <button class="rp-icon ok" id="rp-ok" aria-label="Listo">${icon('ic-check', 'sm')}</button></div>
+      <div class="rp-row"><button class="rp-step" data-step="-1">−1</button><button class="rp-step" data-step="-0.1">−0.1</button>
+        <div class="wheel" id="rp-wheel"></div>
+        <button class="rp-step" data-step="0.1">+0.1</button><button class="rp-step" data-step="1">+1</button></div>
+      <div class="rp-chips">${[-12, -6, -3, 0, 3, 6].map((d) => `<button data-set="${d}">${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}</button>`).join('')}</div>`;
+    panelWheel = makeWheel($('#rp-wheel'), { min: GAIN_MIN, max: GAIN_MAX, step: 0.1, pxPerUnit: 36, minor: 0.5, major: 3,
+      label: (u) => (u > 0 ? '+' : '') + Math.round(u), value: toDb(list[0].region.gain ?? 1), onChange: (v) => setPanelValue(v, false) });
+  } else {
+    const r = list[0].region;
+    el.innerHTML = `<div class="rp-top"><button class="rp-icon" id="rp-play" aria-label="Escuchar">${icon('ic-play', 'sm')}</button>
+        <div class="rp-seg" role="tablist"><button data-side="in" class="on">Entrada<b id="rp-in"></b></button><button data-side="out">Salida<b id="rp-out"></b></button></div>
+        <button class="rp-icon ok" id="rp-ok" aria-label="Listo">${icon('ic-check', 'sm')}</button></div>
+      <div class="rp-row"><button class="rp-step" data-step="-0.1">−0.1</button><button class="rp-step" data-step="-0.01">−</button>
+        <div class="wheel" id="rp-wheel"></div>
+        <button class="rp-step" data-step="0.01">+</button><button class="rp-step" data-step="0.1">+0.1</button></div>
+      <div class="rp-chips">${[0, 0.05, 0.1, 0.25, 0.5, 1, 2].map((d) => `<button data-set="${d}">${d === 0 ? 'Sin fade' : fmtSec(d)}</button>`).join('')}</div>
+      <div class="rp-hint">Toca el valor de arriba para escribirlo · ${many ? 'se aplica a todas' : `la región dura ${fmtSec(r.length)}`}</div>`;
+    panelWheel = makeWheel($('#rp-wheel'), { min: 0, max: 10, step: 0.01, pxPerUnit: 140, minor: 0.05, major: 0.5,
+      label: (u) => (u === 0 ? '0' : u < 1 ? `${Math.round(u * 1000)}` : `${u.toFixed(1)}s`), value: r.fadeIn || 0, onChange: (v) => setPanelValue(v, false) });
+  }
+  renderEditBar();
+  paintPanel();
+}
+/** Valor actual del panel (dB o segundos de fade del lado activo), según la región principal. */
+function panelValue() {
+  const f = panelRegions()[0]; if (!f) return 0;
+  if (S.panel.kind === 'gain') return toDb(f.region.gain ?? 1);
+  return S.panel.side === 'in' ? f.region.fadeIn || 0 : f.region.fadeOut || 0;
+}
+let panelRaf = 0;
+function setPanelValue(v, moveWheel = true) {
+  const list = panelRegions(); if (!list.length) return;
+  if (S.panel.kind === 'gain') {
+    v = clamp(Math.round(v * 10) / 10, GAIN_MIN, GAIN_MAX);
+    if (Math.abs(v) < 0.05) v = 0;
+    for (const f of list) { f.region.gain = fromDb(v); engine.setRegionGain(f.region.id, f.region.gain); }
+  } else {
+    for (const f of list) {
+      const r = f.region, other = S.panel.side === 'in' ? r.fadeOut || 0 : r.fadeIn || 0;
+      const x = clamp(Math.round(v * 100) / 100, 0, Math.max(0, r.length - other));
+      if (S.panel.side === 'in') r.fadeIn = x; else r.fadeOut = x;
+    }
+  }
+  if (moveWheel && panelWheel) panelWheel.set(panelValue());
+  paintPanel();
+  if (!panelRaf) panelRaf = requestAnimationFrame(() => { panelRaf = 0; list.forEach((f) => redrawRegion(f.region.id)); });
+}
+function paintPanel() {
+  if (!S.panel) return;
+  const f = panelRegions()[0]; if (!f) return;
+  if (S.panel.kind === 'gain') $('#rp-val').textContent = fmtDb(toDb(f.region.gain ?? 1));
+  else {
+    $('#rp-in').textContent = fmtSec(f.region.fadeIn || 0);
+    $('#rp-out').textContent = fmtSec(f.region.fadeOut || 0);
+    document.querySelectorAll('#rpanel [data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === S.panel.side));
+  }
+  panelPlayIcon();
+}
+function panelPlayIcon() {
+  const b = $('#rp-play'); if (!b) return;
+  b.setAttribute('aria-label', engine.playing ? 'Pausar' : 'Escuchar');
+  b.innerHTML = `<svg class="i sm"><use href="#${engine.playing ? 'ic-pause' : 'ic-play'}"/></svg>`;
 }
 function redrawRegion(id) {
   document.querySelectorAll(`[data-region="${id}"] canvas`).forEach((c) => { if (c.width > 1) drawTile(c); });
+  const el = document.querySelector(`[data-region="${id}"]`), f = findRegion(id);
+  if (el && f) el.querySelectorAll('.r-fade').forEach((x) => x.remove()), el.insertAdjacentHTML('beforeend', fadeHtml(f.region, pps()));
 }
-$('#r-gain').addEventListener('click', () => {
-  const f = findRegion(S.sel.regionId); if (!f) return;
-  S.gainEdit = { regionId: f.region.id, orig: f.region.gain ?? 1 };
-  renderEditBar();
-});
-let gainRaf = 0;
-$('#gain-range').addEventListener('input', (e) => {
-  const f = findRegion(S.gainEdit?.regionId); if (!f) return;
-  let db = parseFloat(e.target.value);
-  if (Math.abs(db) < 0.35) db = 0;                       // se "pega" en 0 dB para regresar fácil al volumen original
-  f.region.gain = fromDb(db);
-  engine.setRegionGain(f.region.id, f.region.gain);       // se oye al momento si está sonando
-  paintGain();
-  if (!gainRaf) gainRaf = requestAnimationFrame(() => { gainRaf = 0; redrawRegion(f.region.id); }); // la onda crece/se achica en vivo
-});
-function closeGain(save) {
-  const ge = S.gainEdit; if (!ge) return;
-  const f = findRegion(ge.regionId);
-  S.gainEdit = null;
-  if (f) {
-    const now = f.region.gain ?? 1;
-    f.region.gain = ge.orig;
-    if (save && Math.abs(now - ge.orig) > 1e-6) commit(() => { f.region.gain = now; });
-    else { engine.setRegionGain(f.region.id, ge.orig); renderStudio(); }
-  } else renderStudio();
+function closePanel(save) {
+  const P = S.panel; if (!P) return;
+  S.panel = null; panelWheel = null;
+  const now = P.orig.map((o) => { const f = findRegion(o.id); return f && { f, gain: f.region.gain ?? 1, fadeIn: f.region.fadeIn || 0, fadeOut: f.region.fadeOut || 0 }; }).filter(Boolean);
+  // se regresa al valor original y, si cambió, se aplica como UN paso de deshacer
+  P.orig.forEach((o) => { const f = findRegion(o.id); if (f) Object.assign(f.region, { gain: o.gain, fadeIn: o.fadeIn, fadeOut: o.fadeOut }); });
+  const changed = now.some((n, i) => Math.abs(n.gain - P.orig[i].gain) > 1e-6 || n.fadeIn !== P.orig[i].fadeIn || n.fadeOut !== P.orig[i].fadeOut);
+  if (save && changed) commit(() => now.forEach((n) => Object.assign(n.f.region, { gain: n.gain, fadeIn: n.fadeIn, fadeOut: n.fadeOut })));
+  else { P.orig.forEach((o) => engine.setRegionGain(o.id, o.gain)); renderStudio(); }
 }
-$('#gain-ok').addEventListener('click', () => { closeGain(true); tapFeedback(); });
-$('#gain-reset').addEventListener('click', () => {
-  const f = findRegion(S.gainEdit?.regionId); if (!f) return;
-  f.region.gain = 1; engine.setRegionGain(f.region.id, 1); paintGain(); redrawRegion(f.region.id);
+$('#rpanel').addEventListener('click', (e) => {
+  if (!S.panel) return;
+  if (e.target.closest('#rp-ok')) { closePanel(true); tapFeedback(); return; }
+  if (e.target.closest('#rp-play')) {
+    const f = panelRegions()[0]; if (!f) return;
+    if (engine.playing) { stopPlayback(); panelPlayIcon(); return; }
+    const r = f.region, pos = engine.position;
+    if (pos < r.start || pos > r.start + r.length - 0.05) engine.startPos = Math.max(0, r.start - (S.panel.kind === 'fade' && S.panel.side === 'out' ? Math.min(2, r.length) - r.length : 0.3));
+    startPlayback(); panelPlayIcon(); return;
+  }
+  const side = e.target.closest('[data-side]');
+  if (side) { S.panel.side = side.dataset.side; panelWheel && panelWheel.set(panelValue()); paintPanel(); return; }
+  const chip = e.target.closest('[data-set]');
+  if (chip) { setPanelValue(parseFloat(chip.dataset.set)); tapFeedback(); return; }
+  if (e.target.closest('#rp-val')) {
+    // escribir el número exacto, ej. -6.8
+    const b = $('#rp-val');
+    const inp = document.createElement('input');
+    inp.className = 'rp-input'; inp.inputMode = 'decimal'; inp.value = panelValue().toFixed(1);
+    b.replaceWith(inp); inp.focus(); inp.select();
+    const done = () => {
+      const v = parseFloat(String(inp.value).replace(',', '.').replace('−', '-'));
+      const nb = document.createElement('button'); nb.className = 'rp-val'; nb.id = 'rp-val';
+      inp.replaceWith(nb);
+      if (isFinite(v)) setPanelValue(v); else paintPanel();
+    };
+    inp.addEventListener('keydown', (k) => { if (k.key === 'Enter') inp.blur(); });
+    inp.addEventListener('blur', done, { once: true });
+  }
 });
-$('#gain-play').addEventListener('click', () => {
-  const f = findRegion(S.gainEdit?.regionId); if (!f) return;
-  if (engine.playing) { stopPlayback(); gainPlayIcon(); return; }
-  const pos = engine.position;
-  if (pos < f.region.start || pos > f.region.start + f.region.length - 0.05) engine.startPos = f.region.start;
-  startPlayback();
-  gainPlayIcon();
-});
-function gainPlayIcon() {
-  $('#gain-play').setAttribute('aria-label', engine.playing ? 'Pausar' : 'Escuchar');
-  $('#gain-play').innerHTML = `<svg class="i sm"><use href="#${engine.playing ? 'ic-pause' : 'ic-play'}"/></svg>`;
+// botones − / + que repiten si los mantienes
+new MutationObserver(() => {
+  document.querySelectorAll('#rpanel [data-step]:not([data-bound])').forEach((b) => {
+    b.dataset.bound = '1';
+    holdRepeat(b, () => setPanelValue(panelValue() + parseFloat(b.dataset.step)));
+  });
+}).observe($('#rpanel'), { childList: true, subtree: true });
+
+// ---------- Menú flotante de la región (como BandLab) ----------
+/** Regiones seleccionadas: la principal más las de la selección múltiple (dejar presionado). */
+function selectedIds() {
+  const ids = S.multi && S.multi.length ? [...S.multi] : [];
+  if (S.sel.regionId && !ids.includes(S.sel.regionId)) ids.unshift(S.sel.regionId);
+  return ids.filter((id) => findRegion(id));
 }
+function placeMenu() {
+  const m = $('#rmenu');
+  const ids = selectedIds();
+  const show = ids.length && !S.cut && !S.panel && !(drag && drag.moved) && !trim && !live.on && !!S.project;
+  if (!show) { m.classList.add('hidden'); closeMore(); return; }
+  const el = document.querySelector(`[data-region="${S.sel.regionId || ids[0]}"]`);
+  if (!el) { m.classList.add('hidden'); return; }
+  m.classList.remove('hidden');
+  m.querySelector('[data-act="dup"]').hidden = ids.length > 1;
+  m.querySelector('.rm-count').textContent = ids.length > 1 ? String(ids.length) : '';
+  const tl = $('#timeline').getBoundingClientRect(), rr = el.getBoundingClientRect();
+  const visL = Math.max(rr.left, tl.left + headerW()), visR = Math.min(rr.right, tl.right);
+  if (visR < visL - 4 || rr.bottom < tl.top || rr.top > tl.bottom) { m.style.visibility = 'hidden'; return; }
+  m.style.visibility = '';
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  let x = (visL + visR) / 2 - mw / 2;
+  x = clamp(x, 8, innerWidth - mw - 8);
+  let y = rr.top - mh - 8;
+  if (y < tl.top + 4) y = rr.bottom + 8;
+  if (y + mh > tl.bottom) y = Math.max(tl.top + 4, rr.top + 6);
+  m.style.transform = `translate3d(${Math.round(x)}px,${Math.round(y)}px,0)`;
+  if (!$('#rmore').classList.contains('hidden')) placeMore();
+}
+let placeRaf = 0;
+function schedulePlaceMenu() { if (!placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; placeMenu(); }); }
+addEventListener('resize', schedulePlaceMenu);
+$('#timeline').addEventListener('scroll', schedulePlaceMenu, { passive: true });
+
+function openMore() {
+  const ids = selectedIds(); if (!ids.length) return;
+  const sameTrack = ids.length > 1 && new Set(ids.map((id) => findRegion(id).track.id)).size === 1;
+  const single = ids.length === 1;
+  $('#rmore').innerHTML = `
+    <button data-more="gain">${icon('ic-volume', 'sm')}<span>Ganancia</span><em>${single ? fmtDb(toDb(findRegion(ids[0]).region.gain ?? 1)) : ''}</em><i>›</i></button>
+    <button data-more="fade"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 19 9 6h6l6 13"/></svg><span>Fade</span><i>›</i></button>
+    ${sameTrack ? `<button data-more="join"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6v12M20 6v12M8 12h8M13 9l3 3-3 3M11 9l-3 3 3 3"/></svg><span>Unir</span><i></i></button>` : ''}
+    ${single ? `<button data-more="fx">${icon('ic-sparkle', 'sm')}<span>Efectos de corte</span><i>›</i></button>
+    <button data-more="name">${icon('ic-edit', 'sm')}<span>Nombre</span><i></i></button>` : ''}
+    ${ids.length > 1 ? `<button data-more="none">${icon('ic-close', 'sm')}<span>Quitar selección</span><i></i></button>` : ''}`;
+  $('#rmore').classList.remove('hidden');
+  placeMore();
+}
+function placeMore() {
+  const mm = $('#rmore'), b = $('#rmenu').getBoundingClientRect();
+  const w = mm.offsetWidth, h = mm.offsetHeight;
+  const x = clamp(b.right - w, 8, innerWidth - w - 8);
+  let y = b.bottom + 6;
+  if (y + h > innerHeight - 8) y = Math.max(8, b.top - h - 6);
+  mm.style.transform = `translate3d(${Math.round(x)}px,${Math.round(y)}px,0)`;
+}
+function closeMore() { $('#rmore').classList.add('hidden'); }
+$('#rmenu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const act = b.dataset.act, ids = selectedIds();
+  if (act === 'more') { $('#rmore').classList.contains('hidden') ? openMore() : closeMore(); return; }
+  closeMore();
+  if (ids.length > 1) return multiAction(act, ids);
+  ({ del: '#r-del', copy: '#r-copy', split: '#r-split', dup: '#r-dup' })[act] && $(({ del: '#r-del', copy: '#r-copy', split: '#r-split', dup: '#r-dup' })[act]).click();
+});
+$('#rmore').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-more]'); if (!b) return;
+  const k = b.dataset.more;
+  closeMore();
+  if (k === 'gain') openPanel('gain');
+  else if (k === 'fade') openPanel('fade');
+  else if (k === 'join') joinRegions(selectedIds());
+  else if (k === 'fx') enterCut();
+  else if (k === 'name') $('#r-rename').click();
+  else if (k === 'none') { S.multi = []; renderStudio(); }
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!$('#rmore').classList.contains('hidden') && !e.target.closest('#rmore, #rmenu')) closeMore();
+}, true);
+
+/** Acciones con varias regiones seleccionadas a la vez. */
+function multiAction(act, ids) {
+  const list = ids.map((id) => findRegion(id)).filter(Boolean);
+  if (act === 'del') {
+    commit(() => list.forEach((f) => { f.track.regions = f.track.regions.filter((x) => x.id !== f.region.id); }));
+    S.sel.regionId = null; S.multi = []; renderStudio(); tapFeedback();
+    toast(`${list.length} regiones borradas · ↶ para deshacer`);
+  } else if (act === 'copy') {
+    const base = Math.min(...list.map((f) => f.region.start));
+    S.clip = { many: list.map((f) => ({ region: clone(f.region), trackId: f.track.id })), base, region: { name: `${list.length} regiones` } };
+    renderPasteBar(); tapFeedback();
+    toast(`Copiadas ${list.length} regiones · mueve la línea blanca y toca Pegar`);
+  } else if (act === 'split') {
+    const pos = engine.position;
+    const hit = list.filter((f) => pos > f.region.start + 0.02 && pos < f.region.start + f.region.length - 0.02);
+    if (!hit.length) { toast('Pon la línea blanca dentro de las regiones para dividirlas'); return; }
+    commit(() => hit.forEach((f) => {
+      const r = f.region, [, right] = splitPieces(r, pos - r.start);
+      r.length = pos - r.start; r.fadeOut = 0; f.track.regions.push(right);
+    }));
+    tapFeedback(); toast(`${hit.length} regiones divididas en la línea blanca ✂`);
+  }
+}
+
+/** Mezcla lo que suena en una pista entre T0 y T1 (con ganancia y fades) → canales. */
+async function mixTrackWindow(track, T0, T1) {
+  const hit = track.regions.filter((r) => r.start < T1 - 1e-6 && r.start + r.length > T0 + 1e-6 && engine.buffers.has(r.audioId));
+  const first = await engine.getBuffer(hit[0].audioId);
+  const sr = first.sampleRate;
+  const n = Math.max(1, Math.round((T1 - T0) * sr));
+  const chCount = Math.max(1, ...await Promise.all(hit.map(async (r) => (await engine.getBuffer(r.audioId)).numberOfChannels)));
+  const chans = Array.from({ length: chCount }, () => new Float32Array(n));
+  for (const r of hit) {
+    const buf = await engine.getBuffer(r.audioId);
+    if (buf.sampleRate !== sr) throw new Error('frecuencias distintas');
+    const from = Math.max(T0, r.start), to = Math.min(T1, r.start + r.length);
+    const dst = Math.round((from - T0) * sr), len = Math.min(n - dst, Math.round((to - from) * sr));
+    const srcAt = Math.round((r.offset + (from - r.start)) * sr);
+    const g = r.gain ?? 1, fades = (r.fadeIn || 0) > 0 || (r.fadeOut || 0) > 0, local0 = from - r.start;
+    for (let c = 0; c < chCount; c++) {
+      const d = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)), o = chans[c];
+      for (let i = 0; i < len && srcAt + i < d.length; i++) o[dst + i] += d[srcAt + i] * g * (fades ? fadeAt(r, local0 + i / sr) : 1);
+    }
+  }
+  return { chans, sr, chCount };
+}
+/** Unir (como BandLab): las regiones de una misma pista se vuelven UNA sola; los huecos quedan en silencio. */
+async function joinRegions(ids) {
+  const list = ids.map((id) => findRegion(id)).filter(Boolean);
+  if (list.length < 2) return;
+  const track = list[0].track;
+  if (list.some((f) => f.track !== track)) { toast('Para unir, las regiones deben estar en la misma pista'); return; }
+  if (engine.playing) stopPlayback();
+  const T0 = Math.min(...list.map((f) => f.region.start)), T1 = Math.max(...list.map((f) => f.region.start + f.region.length));
+  const done = busy('Uniendo…');
+  try {
+    const { chans, sr, chCount } = await mixTrackWindow(track, T0, T1);
+    const buf = new AudioBuffer({ length: chans[0].length, numberOfChannels: chCount, sampleRate: sr });
+    chans.forEach((ch, c) => buf.copyToChannel(ch, c));
+    const id = uid(), name = `${list.sort((a, b) => a.region.start - b.region.start)[0].region.name} · unida`;
+    engine.registerBuffer(id, buf);
+    await store.saveAudio(id, encodeWavFloat(buf), name);
+    const merged = { id: uid(), name, audioId: id, start: T0, offset: 0, length: buf.duration };
+    commit(() => { track.regions = [...clearRange(track.regions, T0, T1), merged]; });
+    S.sel = { trackId: track.id, regionId: merged.id }; S.multi = [];
+    done(); renderStudio(); tapFeedback();
+    toast(`${list.length} regiones unidas en una ✨ · ↶ para deshacer`);
+  } catch (err) { console.error(err); done(); toast('No se pudieron unir'); }
+}
+
 $('#cutbar').innerHTML = `<div class="cut-head"><b>Marca el pedacito</b><span>Arrastra las orillas amarillas · ej. la sílaba "ca"</span></div>
   <div class="cut-fx">${CUT_FX.map((x) => `<button class="cut-btn" data-cfx="${x.id}"><b>${x.name}</b><small>${x.hint}</small></button>`).join('')}</div>
   <div class="cut-actions"><button class="chip-btn" id="cut-play">${icon('ic-play', 'sm')}Escuchar</button><button class="chip-btn primary" id="cut-done">Listo</button></div>`;
@@ -1441,6 +1804,18 @@ $('#r-del').addEventListener('click', () => {
   S.sel.regionId = null; renderStudio();
   tapFeedback(); toast('Región borrada · ↶ para deshacer');
 });
+/** Sombras de los fades sobre la región: triángulo oscuro al inicio y al final. */
+function fadeHtml(r, scale) {
+  const fi = r.fadeIn || 0, fo = r.fadeOut || 0;
+  return (fi > 0 ? `<i class="r-fade in" style="width:${fi * scale}px"></i>` : '') + (fo > 0 ? `<i class="r-fade out" style="width:${fo * scale}px"></i>` : '');
+}
+/** Corta una región en dos (en `at` segundos desde su inicio). El fade de entrada se queda en el pedazo
+ *  izquierdo y el de salida en el derecho. El izquierdo conserva la id. */
+function splitPieces(r, at) {
+  const left = { ...clone(r), length: at, fadeOut: 0 };
+  const right = { ...clone(r), id: uid(), start: r.start + at, offset: r.offset + at, length: r.length - at, fadeIn: 0 };
+  return [left, right];
+}
 /** Deja libre el tiempo [T0, T1] en una pista: lo que había ahí se recorta (lo de antes y lo de después se queda). */
 function clearRange(regions, T0, T1, keep) {
   const out = [];
@@ -1448,8 +1823,8 @@ function clearRange(regions, T0, T1, keep) {
     if (x === keep) { out.push(x); continue; }
     const end = x.start + x.length;
     if (end <= T0 + 1e-6 || x.start >= T1 - 1e-6) { out.push(x); continue; }
-    if (x.start < T0 - 1e-6) out.push({ ...clone(x), length: T0 - x.start });
-    if (end > T1 + 1e-6) out.push({ ...clone(x), id: uid(), start: T1, offset: x.offset + (T1 - x.start), length: end - T1 });
+    if (x.start < T0 - 1e-6) out.push(splitPieces(x, T0 - x.start)[0]);
+    if (end > T1 + 1e-6) out.push(splitPieces(x, T1 - x.start)[1]);
   }
   return out;
 }
@@ -1469,6 +1844,25 @@ function pasteTarget() {
 function pasteRegion() {
   const p = S.project; if (!p || !S.clip) return;
   if (S.recording) return;
+  if (S.clip.many) {
+    // varias: cada una a su pista original, respetando su distancia en el tiempo; la primera empieza en la línea
+    const at = Math.max(0, engine.playing ? engine.visualPosition() : engine.position);
+    const fallback = pasteTarget();
+    const made = [];
+    commit(() => {
+      for (const c of S.clip.many) {
+        const t = p.tracks.find((x) => x.id === c.trackId) || fallback || p.tracks[0];
+        if (!t) continue;
+        const copy = { ...clone(c.region), id: uid(), start: at + (c.region.start - S.clip.base) };
+        t.regions = [...clearRange(t.regions, copy.start, copy.start + copy.length), copy];
+        made.push({ t, copy });
+      }
+    });
+    if (made.length) { S.sel = { trackId: made[0].t.id, regionId: made[0].copy.id }; S.multi = made.map((m) => m.copy.id); }
+    renderStudio(); tapFeedback();
+    toast(`${made.length} regiones pegadas · ↶ para deshacer`);
+    return;
+  }
   let target = pasteTarget(); let created = false;
   const at = Math.max(0, engine.playing ? engine.visualPosition() : engine.position);
   const copy = { ...clone(S.clip.region), id: uid(), start: at };
@@ -1513,8 +1907,8 @@ $('#r-split').addEventListener('click', () => {
   const r = f.region, pos = engine.position;
   if (pos <= r.start + 0.02 || pos >= r.start + r.length - 0.02) { toast('Pon el cursor dentro de la región para dividirla'); return; }
   const cut = pos - r.start;
-  const right = { ...clone(r), id: uid(), start: pos, offset: r.offset + cut, length: r.length - cut };
-  commit(() => { r.length = cut; f.track.regions.push(right); });
+  const [, right] = splitPieces(r, cut);
+  commit(() => { r.length = cut; r.fadeOut = 0; f.track.regions.push(right); });
   S.sel.regionId = right.id; renderStudio();
   tapFeedback(); toast('Dividida en la línea blanca ✂');
 });
