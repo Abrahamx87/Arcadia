@@ -759,3 +759,10 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .rmore button:only-child { border-radius: 13px; }
 .rmore svg.i { opacity: .85; }
 @media (prefers-reduced-motion: reduce) { .rmenu.pop, .rmore { animation: none; } }
+
+/* ===== v0.45 · Calibrar sincronía ===== */
+.calib-pad { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 200px; height: 200px; margin: 22px auto 14px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, #2d6b57, #173a2f); color: #fff; box-shadow: 0 0 0 6px rgba(52,211,153,.15); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.calib-pad b { font-size: 34px; font-variant-numeric: tabular-nums; } .calib-pad small { font-size: 13px; color: #b7f5dc; }
+.calib-pad.hit { animation: calhit .18s ease-out; }
+@keyframes calhit { from { transform: scale(.94); box-shadow: 0 0 0 14px rgba(52,211,153,.35); } to { transform: none; } }

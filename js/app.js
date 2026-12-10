@@ -27,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.44';
+const VERSION = '0.45';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2521,6 +2521,72 @@ function refreshMasterSwitch(el, m) { el.querySelector('[data-a="toggle"] .switc
 $('#tb-master').addEventListener('click', masterSheet);
 
 // ---------- Menú del proyecto ----------
+/**
+ * Calibrar con tus oídos: suenan clics y tocas el círculo cada vez que oyes uno. Con eso se mide cuánto
+ * tarda DE VERDAD tu celular (o tu bocina) en sonar, y la línea blanca se ajusta para ir exacta con lo que
+ * escuchas. Algunos celulares (y la app instalada) informan mal su retraso; esto lo corrige.
+ */
+function calibrateSync() {
+  if (engine.playing) stopPlayback();
+  const ctx = engine.ensure();
+  const N = 20, GAP = 0.7, SKIP = 4;
+  let t0 = 0, taps = [], running = false, timer = 0;
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Calibrar sincronía') + `<div class="sheet-body calib">
+      <div class="sub">Usa la bocina o audífonos con los que trabajas. Toca el círculo <b>justo cuando escuches</b> cada clic (sin adelantarte). Son ${N} clics.</div>
+      <button class="calib-pad" id="calib-pad" aria-label="Tocar al escuchar el clic"><b id="calib-n">Empezar</b><small id="calib-sub">toca para iniciar</small></button>
+      <div class="sub" id="calib-res" style="text-align:center;min-height:40px"></div>
+    </div>`;
+    const pad = el.querySelector('#calib-pad');
+    const start = async () => {
+      try { await ctx.resume(); } catch (e) {}
+      taps = []; running = true;
+      t0 = ctx.currentTime + 1.0;
+      for (let i = 0; i < N; i++) {
+        const at = t0 + i * GAP;
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = i % 4 === 0 ? 1500 : 1000;
+        g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.7, at + 0.002); g.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
+        o.connect(g).connect(ctx.destination); o.start(at); o.stop(at + 0.06);
+      }
+      el.querySelector('#calib-n').textContent = '0';
+      el.querySelector('#calib-sub').textContent = `de ${N} clics`;
+      el.querySelector('#calib-res').textContent = '';
+      timer = setTimeout(finish, (1.0 + N * GAP + 0.8) * 1000);
+    };
+    const finish = () => {
+      running = false; clearTimeout(timer);
+      // a qué clic corresponde cada toque (el más cercano), sin los primeros 4 (para agarrar el ritmo)
+      const d = taps.map((t) => { const k = Math.round((t - t0) / GAP); return { k, d: t - (t0 + k * GAP) }; })
+        .filter((x) => x.k >= SKIP && x.k < N && x.d > -0.2 && x.d < 0.6).map((x) => x.d).sort((a, b) => a - b);
+      const res = el.querySelector('#calib-res');
+      el.querySelector('#calib-n').textContent = 'Otra vez';
+      el.querySelector('#calib-sub').textContent = 'toca para repetir';
+      if (d.length < 8) { res.innerHTML = 'Faltaron toques. Inténtalo otra vez, tocando en cada clic.'; return; }
+      const med = d[d.length >> 1], spread = d[Math.floor(d.length * 0.8)] - d[Math.floor(d.length * 0.2)];
+      if (spread > 0.12) { res.innerHTML = 'Los toques variaron mucho. Inténtalo otra vez, con calma, en cada clic.'; return; }
+      const measured = Math.round(med * 1000);
+      const reported = Math.round(engine.reportedLatency() * 1000);
+      const sync = clamp(Math.round((measured - reported) / 5) * 5, -400, 600);
+      S.settings.syncMs = engine.syncMs = sync;
+      S.settings.calibMs = measured;
+      saveSettings();
+      res.innerHTML = `Tu sonido tarda <b>${measured} ms</b> en llegar a tus oídos (el celular decía ${reported} ms).<br>Listo: la línea blanca ya va al tiempo de lo que escuchas ✅`;
+      tapFeedback();
+    };
+    pad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!running) { start(); return; }
+      // momento del toque en el reloj del audio (con la hora exacta del toque, no la de ahora)
+      const t = ctx.currentTime + (e.timeStamp - performance.now()) / 1000;
+      taps.push(t);
+      pad.classList.remove('hit'); void pad.offsetWidth; pad.classList.add('hit');
+      el.querySelector('#calib-n').textContent = String(Math.min(N, taps.length));
+      if (taps.length >= N) setTimeout(finish, 300);
+    });
+    el.onclick = (e) => { if (e.target.closest('[data-x]')) { running = false; clearTimeout(timer); closeSheet(); } };
+  });
+}
 function syncLabel(v) { return v === 0 ? 'Automático' : (v > 0 ? `línea ${v} ms más lenta` : `línea ${-v} ms más rápida`); }
 function projectSheet() {
   openSheet((el) => {
@@ -2532,7 +2598,8 @@ function projectSheet() {
       <button class="sheet-item" data-a="snap">${icon('ic-tune')}Ajustar a la cuadrícula<span class="switch ${S.settings.snap ? 'on' : ''}" style="margin-left:auto"></span></button>
       ${rangeField('Compensar retraso al grabar', 'lat', 0, 400, 5, S.settings.latencyMs, S.settings.latencyMs + ' ms')}
       <div class="sub" style="margin:-4px 0 10px">Si tu voz grabada queda atrasada respecto a la pista, súbelo poco a poco.</div>
-      ${rangeField('Sincronía: línea blanca y sonido', 'sync', -300, 500, 10, S.settings.syncMs || 0, syncLabel(S.settings.syncMs || 0))}
+      <button class="sheet-item" data-a="calib">${icon('ic-metro')}Calibrar sincronía con tus oídos<span class="hint">${S.settings.calibMs != null ? `medido: ${S.settings.calibMs} ms` : '20 segundos'}</span></button>
+      ${rangeField('Sincronía: línea blanca y sonido', 'sync', -400, 600, 5, S.settings.syncMs || 0, syncLabel(S.settings.syncMs || 0))}
       <div class="sub" style="margin:-4px 0 10px">Dale play y muévelo: si la línea pasa por la onda <b>antes</b> de que se escuche, súbelo (con audífonos Bluetooth casi siempre hace falta). Si se escucha antes, bájalo.${engine.ctx ? ` Tu celular dice que tarda <b>${Math.round(((engine.ctx.baseLatency || 0) + (engine.ctx.outputLatency || 0)) * 1000)} ms</b> en sonar (ya está compensado).` : ''}</div>
       <button class="sheet-item" data-a="master">${icon('ic-sparkle')}Masterizar (pulida final)<span class="hint">${p.mastering && p.mastering.enabled ? 'Encendido' : 'Apagado'}</span></button>
       <button class="sheet-item" data-a="automix">${icon('ic-sparkle')}Mezcla automática</button>
@@ -2556,6 +2623,7 @@ function projectSheet() {
         else if (v) toast('Escribe un tempo entre 40 y 240');
         refreshSheet();
       }
+      if (a === 'calib') { closeSheet(); calibrateSync(); return; }
       if (a === 'metro') { S.settings.metronome = engine.metronome = !S.settings.metronome; saveSettings(); refreshSheet(); if (engine.playing) startPlayback(); }
       if (a === 'snap') { S.settings.snap = !S.settings.snap; saveSettings(); refreshSheet(); }
       if (a === 'export') { closeSheet(); exportSong(); }

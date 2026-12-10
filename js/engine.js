@@ -227,18 +227,25 @@ export class Engine {
   }
 
   /** Posición suave para dibujar: usa el reloj de la pantalla en vez de los "saltitos" del reloj de audio. */
-  visualPosition() {
-    if (!this.playing || !this.ctx) return this.startPos;
-    const now = performance.now();
+  /** Momento del audio que, según el celular, está saliendo por la bocina AHORA (reloj del audio). */
+  heardTime(now = performance.now()) {
     const ts = this.ctx.getOutputTimestamp ? this.ctx.getOutputTimestamp() : null;
     // Lo que de verdad está saliendo por la bocina (o audífonos) va atrasado respecto a lo que la
-    // app ya mandó a sonar. Se usan dos medidas del celular y se toma la más atrasada, para que la
-    // línea nunca vaya adelante del sonido. Más el ajuste manual del usuario (Bluetooth, etc.).
+    // app ya mandó a sonar. Se usan dos medidas del celular y se toma la más atrasada.
     const lat = (this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0);
     let ctxTime = this.ctx.currentTime - lat;
     if (ts && ts.performanceTime > 0 && ts.contextTime > 0) {
       ctxTime = Math.min(ctxTime, ts.contextTime + (now - ts.performanceTime) / 1000);
     }
+    return ctxTime;
+  }
+  /** Retraso que el celular DICE tener (segundos). La calibración con tus oídos corrige la diferencia. */
+  reportedLatency() { return this.ctx ? Math.max(0, this.ctx.currentTime - this.heardTime()) : 0; }
+
+  visualPosition() {
+    if (!this.playing || !this.ctx) return this.startPos;
+    const now = performance.now();
+    let ctxTime = this.heardTime(now);
     // El master tiene 2 compresores (masterización + protección): cada uno atrasa el sonido 6 ms.
     // La línea blanca se atrasa lo mismo para ir EXACTO con lo que se oye.
     ctxTime -= MASTER_LATENCY;
