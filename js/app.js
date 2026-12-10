@@ -7,7 +7,7 @@ import { makeBackup, restoreBackup } from './backup.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt } from './engine.js';
-import { EFFECTS, PRESETS, defaultParams } from './effects.js';
+import { EFFECTS, PRESETS, defaultParams, tremoloHz } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
 
@@ -27,7 +27,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.45';
+const VERSION = '0.46';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2213,6 +2213,7 @@ $('#open-mixer').addEventListener('click', () => toggleMixer());
 function fmtParam(def, v) {
   if (def.options) return def.options[v];
   const decimals = def.step < 1 ? 1 : 0;
+  if (def.key === 'speed') return `${Number(v).toFixed(decimals)} % · ${tremoloHz(v).toFixed(1)} Hz`;
   return `${Number(v).toFixed(decimals)}${def.unit ? ' ' + def.unit : ''}`;
 }
 function effectsSheet(trackId) {

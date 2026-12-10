@@ -148,6 +148,35 @@ function delay(ctx) {
   } };
 }
 
+// ---------- Trémolo estéreo (estilo ST Tremolo de BandLab) ----------
+// El volumen sube y baja muy rápido. Con "Spread" 180° el lado izquierdo baja cuando el derecho sube:
+// la voz "salta" de lado a lado, como pasar rapidísimo junto a una pared con agujeros.
+/** Velocidad 0–100 % → de 0.5 a 16 vueltas por segundo (Hz). */
+export const tremoloHz = (speed) => 0.5 * Math.pow(32, Math.max(0, Math.min(100, speed)) / 100);
+function tremolo(ctx) {
+  const input = ctx.createGain(), output = ctx.createGain();
+  // una voz en mono se reparte a los dos lados para poder moverlos por separado
+  const up = ctx.createGain(); up.channelCount = 2; up.channelCountMode = 'explicit'; up.channelInterpretation = 'speakers';
+  const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+  const gL = ctx.createGain(), gR = ctx.createGain();
+  input.connect(up).connect(split);
+  split.connect(gL, 0); split.connect(gR, 1);
+  gL.connect(merge, 0, 0); gR.connect(merge, 0, 1);
+  merge.connect(output);
+  const osc = ctx.createOscillator(); osc.type = 'sine';
+  const ampL = ctx.createGain(), ampR = ctx.createGain(), shift = ctx.createDelay(4);
+  osc.connect(ampL).connect(gL.gain);
+  osc.connect(shift).connect(ampR).connect(gR.gain);
+  osc.start();
+  return { input, output, set(p) {
+    const f = tremoloHz(p.speed), depth = p.depth / 100;
+    osc.frequency.value = f;
+    gL.gain.value = gR.gain.value = 1 - depth / 2;      // centro de la onda
+    ampL.gain.value = ampR.gain.value = depth / 2;      // cuánto baja y sube
+    shift.delayTime.value = Math.min(4, ((p.spread % 360) / 360) / f);  // desfase entre izquierda y derecha
+  } };
+}
+
 // ---------- Shimmer: eco angelical ----------
 // Reverb larga y brillante cuya cola se sube una octava (pitch shifter) y vuelve a entrar a la reverb.
 function shimmer(ctx) {
@@ -244,6 +273,14 @@ export const EFFECTS = {
       { key: 'amount', label: 'Brillo angelical', min: 0, max: 100, step: 1, unit: '%', def: 60 },
     ],
   },
+  tremolo: {
+    label: 'ST Tremolo', sub: 'Tremolo', build: tremolo,
+    params: [
+      { key: 'speed', label: 'Speed', min: 0, max: 100, step: 0.5, unit: '%', def: 60 },
+      { key: 'spread', label: 'Spread', min: 0, max: 180, step: 1, unit: '°', def: 180 },
+      { key: 'depth', label: 'Depth', min: 0, max: 100, step: 0.5, unit: '%', def: 100 },
+    ],
+  },
   cleanup: {
     label: 'Limpiador', sub: 'Quita graves sucios', build: cleanup,
     params: [{ key: 'freq', label: 'Corte', min: 20, max: 400, step: 5, unit: 'Hz', def: 90 }],
@@ -273,6 +310,12 @@ export const PRESETS = [
     { type: 'reverb', params: { mix: 20, type: 'plate' } },
   ] },
   { name: 'Sala grande', effects: [{ type: 'reverb', params: { mix: 45, type: 'hall' } }] },
+  // El "ENTRE CORTADO" de BandLab de Abraham: ST Tremolo → Exciter → Univerb (Women's Institute 35 %)
+  { name: 'Entrecortado', effects: [
+    { type: 'tremolo', params: { speed: 100, spread: 180, depth: 100 } },
+    { type: 'exciter', params: { tune: 7000, harmonics: 0, threshold: 0, mix: 0 } },
+    { type: 'reverb', params: { mix: 35, type: 'institute' } },
+  ] },
   { name: 'Voz angelical', effects: [
     { type: 'cleanup', params: { freq: 100 } },
     { type: 'compressor', params: { threshold: -20, ratio: 3, attack: 10, release: 200, makeup: 4 } },
