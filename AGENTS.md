@@ -1,0 +1,123 @@
+# AGENTS.md · Arcadia: contexto completo para cualquier IA
+
+## 0. Si eres una IA nueva (ChatGPT, Codex, Kimi, Claude u otra): empieza aquí
+
+Este archivo es el punto de entrada de este repositorio. Abraham trabaja varios proyectos que se conectan entre sí;
+este bloque es igual en todos sus repos para que tengas el mapa completo sin adivinar. Después de este bloque viene
+lo específico de **este** proyecto. _Última actualización: 12 de diciembre de 2026 (hecha por Claude)._
+
+### Quién es Abraham y cómo trabajar con él
+- Abraham (GitHub **Abrahamx87**, marca **Abraham CT**) es el dueño de todo y decide. Estudia Ingeniería en
+  Ciberseguridad, pero en estos proyectos se considera **poco técnico**: explícale con palabras sencillas, paso a
+  paso, y toma tú las decisiones técnicas recomendando la mejor opción.
+- Habla siempre en **español**, con tono alegre y positivo. Cuando le des opciones, ponlas con incisos a), b), c).
+- Cada vez que le pidas entrar a algún lado (GitHub, Actions, una página, una app), dale **el link exacto**.
+- Trabaja casi siempre **desde su celular Samsung Galaxy S25 Ultra** (One UI), a veces desde su laptop
+  (Dell Latitude 5320 con Windows 11 y Kubuntu, sin tarjeta gráfica dedicada). Escucha con la bocina del celular.
+- Prioriza la **calidad sobre la rapidez**: prefiere que tardes más pero que quede profesional. Es muy detallista
+  (nota mini ruidos, desfases, tirones de animación). Que todo se sienta fluido y "de app profesional".
+- Sus apps y webs son **para uso personal**: no se publican en tiendas ni se monetizan.
+- No le gusta entrar a GitHub: prefiere **aprobar desde el chat**. Explícale qué cambia y pregúntale antes de
+  algo que no se pueda deshacer (fusionar, publicar, borrar).
+- Hace música con IA para su canal de YouTube **Abraham CT Music** (corridos tumbados/bélicos, covers con voces
+  clonadas, lyric videos y miniaturas). Artistas confían en él: errores de sincronía o calidad son inaceptables.
+
+### Mapa de proyectos (todos en https://github.com/Abrahamx87)
+| Proyecto | Qué es | Repo | Rama de trabajo |
+|---|---|---|---|
+| **Opsound** | Reproductor de música local para Android (Kotlin + Compose + Media3) | https://github.com/Abrahamx87/mi-reproductor (público) | `main` |
+| **Arcadia** | Estudio multipista estilo BandLab: web (PWA) + APK con Capacitor | https://github.com/Abrahamx87/Arcadia (público) | `main` |
+| **Abraham CT Music** (web, antes "ABRAHAM MUSIC IA") | Plataforma propia tipo Kits AI: aislar voces, convertir/clonar voces (Applio/RVC) en Modal | https://github.com/Abrahamx87/Abraham-CT-IA (**privado**) | ramas + PR a `main` |
+| **Exynos** (antes CapCraft) | Editor de video Android tipo CapCut (fork de capcraft-android, Rust + Kotlin) | https://github.com/Abrahamx87/capcraft-android (público) | **`espanol`** |
+| **lyric-render** | Motor de lyric videos/miniaturas en Python + nube de proyectos de Exynos + "oídos" (`tools/escuchar.py`) | https://github.com/Abrahamx87/lyric-render (**privado**) | `main` |
+
+Cómo se conectan:
+- La web **Abraham CT Music** tiene «✈ Mandar a Arcadia» en cada pista: abre la app Arcadia (`arcadia://recibir`)
+  o la web de Arcadia con `#recibir={u,n,de}`, y Arcadia baja la pista al proyecto que Abraham elija.
+- **Opsound** sirve de selector de canciones: cuando una página (por ejemplo la web) pide un audio, Opsound aparece
+  junto a «Archivos» para elegir desde su biblioteca.
+- **Exynos** sube/baja proyectos a la "nube" (carpeta `proyectos/` del repo privado **lyric-render**, con un token
+  que Abraham pone dentro de la app). Ahí una IA puede editar el `concat.json` y Abraham ve los cambios en la app.
+- Opsound, Arcadia y Exynos se **actualizan solos dentro de la app** desde GitHub Releases (sin desinstalar).
+  Abraham quiere que las actualizaciones lleguen en segundos y descarguen rápido.
+
+### Reglas que aplican en todos los repos
+- **Secretos jamás** en el repo, commits, capturas ni chat (tokens de GitHub/Modal, llaves de firma, API keys).
+  Los pone Abraham en *Settings → Secrets* de GitHub o en el Secret de Modal.
+- **Identidad de commits:** usa la identidad de tu propia herramienta (bot). **Nunca** pongas como autor un correo
+  inventado tipo `abraham@users.noreply.github.com`: GitHub lo asoció a otra persona real y confundió a Abraham.
+- **Documenta al mismo tiempo que trabajas:** al terminar cada cambio, actualiza la sección «Estado y pendientes»
+  de este archivo (y en Abraham-CT-IA, `docs/ESTADO.md` y `docs/BITACORA.md`). Escribe qué se hizo, qué se probó de
+  verdad y qué falta, para que la siguiente IA continúe sin adivinar.
+- Si algo no lo pudiste probar (celular real, GPU, compilación), **dilo claro**; nunca des a entender que se probó.
+- Antes de cada commit revisa que no vayan audios, modelos, videos pesados ni secretos.
+
+
+---
+
+## 1. Arcadia (este repo)
+
+Estudio musical multipista **estilo BandLab**, hecho solo para Abraham porque se hartó de los anuncios y funciones
+de pago de BandLab. Primero se hizo como web (PWA en GitHub Pages) para probar desde el celular, y desde la v0.36
+también es **APK** (Capacitor) que sale en el panel de bocinas de Samsung, como Opsound. Usa Arcadia muchísimo más
+en el celular que en la compu.
+
+- Abrir la web: https://abrahamx87.github.io/Arcadia/
+- Último APK: https://github.com/Abrahamx87/Arcadia/releases/latest/download/Arcadia.apk
+- Compilaciones: https://github.com/Abrahamx87/Arcadia/actions
+- App Android: `com.abraham.arcadia`; esquema `arcadia://`
+
+### Cómo se trabaja y se publica
+- Todo es HTML/CSS/JS sin frameworks: `index.html`, `css/app.css`, `js/*.js`, `sw.js` (funciona sin internet).
+- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.50`). Súbela en cada cambio y escribe el commit así:
+  `v0.51: qué cambió, en palabras de Abraham`.
+- Cada push a `main` publica la web en GitHub Pages y arma el APK (`.github/workflows/apk.yml`), que la app detecta
+  sola (Respaldo y app › Buscar actualización; también al regresar a la app). Los cambios solo en `.md` o `pruebas/`
+  **no** arman APK.
+- Si cambias `sw.js` o archivos en caché, sube también la versión de la caché para que el celular reciba lo nuevo.
+- Carpeta `apk/`: configuración de Capacitor (`capacitor.config.json`), código Java nativo (sesión de música de
+  Android, abrir enlaces `arcadia://recibir`, actualizaciones) y `preparar.py`.
+- Pruebas automáticas en `pruebas/` (Python + navegador sin pantalla; ver `pruebas/LEEME.md`): auditorías de efectos,
+  copiar/pegar, menú con scroll, zoom en vivo, robot al azar, calibrar sincronía.
+
+### Archivos principales
+| Archivo | Qué hace |
+|---|---|
+| `js/app.js` | Interfaz: biblioteca, estudio, hojas, menú flotante de región |
+| `js/engine.js` | Motor de audio (Web Audio): reproducir, grabar, exportar |
+| `js/effects.js` | Efectos y presets (Univerb, Exciter, ST Tremolo, compresor, delay, EQ…) |
+| `js/cutfx.js` | Efectos de corte "en su lugar" (reverse, frenón, trabado, bajo el agua…) |
+| `js/master.js` | Masterización (5 estilos) |
+| `js/wordfx.js` | Pedir efectos con palabras |
+| `js/pitch-worklet.js` | Cambio de tono para el Shimmer (eco angelical) |
+| `js/store.js` / `js/backup.js` | Guardado local (IndexedDB) y respaldo |
+| `js/native.js` / `js/mediafocus.js` / `js/player.js` | Puente con la app Android, foco de audio, reproductor |
+| `js/video.js` / `js/mp4mux.js` | Importar videos (saca el audio) y exportar MP4 con el logo |
+
+### Qué hace hoy (v0.50, 12 dic 2026)
+- Biblioteca → Mis proyectos → abrir en el estudio (flujo como BandLab); papelera, renombrar, duplicar.
+- Multipista con formas de onda reales: el silencio se ve como línea hiper delgada y se notan hasta los mini ruidos.
+  Zoom en vivo al pellizcar (pirámide de picos), sin parpadeo.
+- Regiones: mover (también entre pistas), dividir, duplicar (abajo, mismo tiempo), copiar/pegar en la línea blanca,
+  unir, ganancia precisa, fade, selección múltiple, menú flotante de región (vidrio, nunca se sale de la pantalla).
+- Efectos por pista y por región: Univerb y Exciter (sus favoritos), ST Tremolo, preset «Entrecortado»
+  (Tremolo → Exciter → Univerb 35 %), efectos típicos de corridos (reverse de la primera sílaba, reverb al revés,
+  bajo el agua, trabado, frenón).
+- Masterizar, mezcla automática, nivelar volumen (LUFS), shimmer, pedir efectos con palabras.
+- Calibrar sincronía con los oídos de Abraham (clics + toques) para que la línea blanca vaya exacta con lo que suena;
+  al pausar la línea llega hasta donde de verdad termina el sonido.
+- Colores vivos como BandLab, negro puro; solo la pista seleccionada se pinta de su color.
+- Importar MP3/WAV/M4A y videos; grabar; exportar WAV y MP4 (con su logo «Abraham CT» con dirigible como imagen).
+- Recibe pistas de la web Abraham CT Music («Mandar a Arcadia»): ventanita «¿A qué proyecto mandar?» con 3 recientes,
+  «Mostrar todos» y «Crear proyecto».
+
+### Gustos de Abraham para esta app
+- Todo como BandLab; es muy quisquilloso con ruidos y sincronía: un error de reproducción es inaceptable porque
+  trabaja canciones de artistas.
+- No le interesan el ecualizador visual ni efectos de una sola perilla.
+
+### Estado y pendientes
+- Al día con la v0.50 (Entrecortado y Univerb en los ⋮ del menú flotante, aplicados solo a la región con su cola).
+- Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
+  chip del celular) como respaldo cuando se acaben los créditos de la web.
+- Ideas del README: recortar bordes de regiones, automatización.
