@@ -69,7 +69,7 @@ en el celular que en la compu.
 
 ### Cómo se trabaja y se publica
 - Todo es HTML/CSS/JS sin frameworks: `index.html`, `css/app.css`, `js/*.js`, `sw.js` (funciona sin internet).
-- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.56`). Súbela en cada cambio y escribe el commit así:
+- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.57`). Súbela en cada cambio y escribe el commit así:
   `v0.51: qué cambió, en palabras de Abraham`.
 - Cada push a `main` publica la web en GitHub Pages y arma el APK (`.github/workflows/apk.yml`), que la app detecta
   sola (Respaldo y app › Buscar actualización; también al regresar a la app). Los cambios solo en `.md` o `pruebas/`
@@ -139,6 +139,9 @@ en el celular que en la compu.
   - v0.56: el menú flotante ya no sale solo: al seleccionar aparece abajo el botoncito «Menú flotante» (`#menu-pill`,
     `S.menuOpen`; se esconde al quitar la selección). «Quitar efectos» siempre está en ⋮ (gris si no hay nada que
     quitar; los efectos puestos antes de la v0.55 no guardaron su original).
+  - v0.57: arreglo de la línea blanca congelada mientras suena: `heardTime()` ya no confía en un
+    `getOutputTimestamp` viejo/trabado de Android (debe ser fresco, avanzar y tener 0–0.6 s de atraso creíble).
+    Reproducido en navegador con un reloj trabado (antes 00:00.0 tras 2 s, ahora 00:01.9).
 - Antes: v0.50 (Entrecortado y Univerb en los ⋮ del menú flotante, aplicados solo a la región con su cola).
 - Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
   chip del celular) como respaldo cuando se acaben los créditos de la web.

@@ -235,7 +235,16 @@ export class Engine {
     const lat = (this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0);
     let ctxTime = this.ctx.currentTime - lat;
     if (ts && ts.performanceTime > 0 && ts.contextTime > 0) {
-      ctxTime = Math.min(ctxTime, ts.contextTime + (now - ts.performanceTime) / 1000);
+      // Android a veces manda una medida VIEJA o trabada (el reloj del audio no avanza en ella aunque la
+      // canción sí suene). Antes eso dejaba la línea blanca congelada. Solo se usa si tiene sentido:
+      // fresca (menos de 1 s), que sí vaya avanzando, y con un atraso creíble (0 a 0.6 s más).
+      const est = ts.contextTime + (now - ts.performanceTime) / 1000;
+      const age = now - ts.performanceTime;
+      const k = this._ts || (this._ts = { c: ts.contextTime, at: now });
+      if (ts.contextTime !== k.c) { k.c = ts.contextTime; k.at = now; }
+      const stuck = now - k.at > 250;                     // la medida lleva rato sin moverse
+      const extra = ctxTime - est;
+      if (!stuck && age >= -50 && age < 1000 && extra >= 0 && extra < 0.6) ctxTime = est;
     }
     return ctxTime;
   }
