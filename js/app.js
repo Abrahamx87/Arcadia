@@ -7,7 +7,7 @@ import { measureLoop } from './autocalib.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
-import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades } from './engine.js';
+import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades, FADE_SHAPES } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams, tremoloHz, REVERB_TYPES } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
@@ -34,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.54';
+const VERSION = '0.55';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -447,7 +447,7 @@ function renderStudio() {
       const sel = S.sel.regionId === r.id;
       const msel = !sel && S.multi && S.multi.includes(r.id);
       return `<div class="region ${sel ? 'selected' : ''} ${msel ? 'msel' : ''} ${loading ? 'loading' : ''} ${r.length * scale < 90 ? 'narrow' : ''}" data-region="${r.id}" data-track="${t.id}"
-        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(vc(t.color), 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel && !(S.multi && S.multi.length > 1) ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}</div>`;
+        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(vc(t.color), 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel && !(S.multi && S.multi.length > 1) ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}${sel && !S.cut && !(S.multi && S.multi.length > 1) ? fadeHandles(r, scale) : ''}</div>`;
     }).join('');
     // Como en BandLab: cada pista tiene su fondo del mismo color (oscuro) de lado a lado,
     // y antes del inicio de la canción se ve su nombre con el botón +Fx.
@@ -858,7 +858,8 @@ async function applyCut(kind) {
     engine.registerBuffer(id, patch);
     await store.saveAudio(id, encodeWavFloat(patch), `${f.region.name} · ${fx.name}`);
     // 3) cortar las regiones en las orillas y meter el parche en medio
-    const patchRegion = { id: uid(), name: `${f.region.name} · ${fx.name}`, audioId: id, start: T0, offset: 0, length: patch.duration };
+    const patchRegion = { id: uid(), name: `${f.region.name} · ${fx.name}`, audioId: id, start: T0, offset: 0, length: patch.duration,
+      orig: makeOrig(hit, T0, T0, T1) };
     commit(() => {
       const out = [];
       for (const r of track.regions) {
@@ -1288,7 +1289,7 @@ $('#tracks').addEventListener('click', (e) => {
     else { S.sel = { trackId: id, regionId: null }; renderStudio(); }
     return;
   }
-  if (e.target.closest('[data-trim]') || trim || e.target.closest('[data-cut]') || cutDrag) return;
+  if (e.target.closest('[data-trim],[data-fadeh]') || trim || fadeDrag || e.target.closest('[data-cut]') || cutDrag) return;
   if (longPressed) { longPressed = false; return; }
   const reg = e.target.closest('[data-region]');
   if (reg) {
@@ -1394,13 +1395,47 @@ function endTrim() {
   else renderStudio();
 }
 
+// ---------- Arrastrar las agarraderas del fade ----------
+let fadeDrag = null;
+function startFadeDrag(e, h) {
+  const el = h.closest('.region'), f = findRegion(el.dataset.region); if (!f) return;
+  const r = f.region, side = h.dataset.fadeh;
+  fadeDrag = { el, h, r, side, x0: e.clientX, v0: side === 'in' ? r.fadeIn || 0 : r.fadeOut || 0,
+    shape0: side === 'in' ? r.fadeInShape : r.fadeOutShape, moved: false, v: null };
+  h.setPointerCapture(e.pointerId);
+}
+function moveFadeDrag(e) {
+  const d = fadeDrag, scale = pps(), dx = e.clientX - d.x0;
+  if (!d.moved && Math.abs(dx) < 3) return;
+  if (!d.moved) { d.moved = true; $('#rmenu').classList.add('hidden'); closeMore(); d.el.classList.add('fading'); }
+  const r = d.r, other = d.side === 'in' ? r.fadeOut || 0 : r.fadeIn || 0;
+  let v = d.v0 + (d.side === 'in' ? dx : -dx) / scale;
+  v = clamp(v, 0, Math.max(0, r.length - other));
+  v = v < 0.004 ? 0 : Math.round(v * 1000) / 1000;
+  d.v = v;
+  if (d.side === 'in') { r.fadeIn = v; if (v > 0 && !r.fadeInShape) r.fadeInShape = 'suave'; d.h.style.left = v * scale + 'px'; }
+  else { r.fadeOut = v; if (v > 0 && !r.fadeOutShape) r.fadeOutShape = 'suave'; d.h.style.right = v * scale + 'px'; }
+  d.h.dataset.v = v ? fmtSec(v) : 'Sin fade';
+  if (!d.raf) d.raf = requestAnimationFrame(() => { d.raf = 0; redrawRegion(r.id); });
+}
+function endFadeDrag() {
+  const d = fadeDrag;
+  setTimeout(() => { fadeDrag = null; }, 0);
+  d.el.classList.remove('fading');
+  const k = d.side === 'in' ? 'fadeIn' : 'fadeOut', ks = k + 'Shape';
+  const v = d.r[k], shape = d.r[ks];
+  d.r[k] = d.v0; d.r[ks] = d.shape0;
+  if (d.moved && v !== d.v0) { commit(() => { d.r[k] = v; d.r[ks] = shape; }); toast(v ? `Fade de ${d.side === 'in' ? 'entrada' : 'salida'}: ${fmtSec(v)} · ⋮ › Fade para cambiar la curva` : 'Fade quitado'); }
+  else renderStudio();
+}
+
 // Dejar presionada una región (medio segundo) la suma a la selección: así seleccionas varias (como BandLab)
 let longPressed = false, lpTimer = 0, lpAt = null;
 function cancelLongPress() { clearTimeout(lpTimer); lpTimer = 0; lpAt = null; }
 $('#tracks').addEventListener('pointerdown', (e) => {
   const reg = !S.cut && !S.recording && e.target.closest('[data-region]');
   cancelLongPress();
-  if (!reg || e.target.closest('[data-trim]') || pinch) return;
+  if (!reg || e.target.closest('[data-trim],[data-fadeh]') || pinch) return;
   lpAt = { x: e.clientX, y: e.clientY };
   lpTimer = setTimeout(() => {
     lpTimer = 0;
@@ -1429,6 +1464,8 @@ $('#tracks').addEventListener('pointerdown', (e) => {
   const ch = S.cut && e.target.closest('[data-cut]');
   if (ch) { e.stopPropagation(); startCutDrag(e, ch); return; }
   if (S.cut && e.target.closest('.region.selected')) return; // en modo pedacito la región no se mueve
+  const fh = e.target.closest('[data-fadeh]');
+  if (fh) { e.stopPropagation(); startFadeDrag(e, fh); return; }
   const knob = e.target.closest('[data-trim]');
   if (knob) { e.stopPropagation(); startTrim(e, knob); return; }
   const el = e.target.closest('.region.selected, .region.msel');
@@ -1452,6 +1489,7 @@ $('#tracks').addEventListener('pointerdown', (e) => {
 $('#tracks').addEventListener('pointermove', (e) => {
   if (cutDrag) return moveCutDrag(e);
   if (trim) return moveTrim(e);
+  if (fadeDrag) return moveFadeDrag(e);
   if (!drag) return;
   const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
   if (drag.group) {
@@ -1498,6 +1536,7 @@ function hideDragBand() { document.getElementById('drag-band')?.remove(); }
 const endDrag = () => {
   if (cutDrag) return endCutDrag();
   if (trim) return endTrim();
+  if (fadeDrag) return endFadeDrag();
   if (!drag) return;
   const d = drag;
   setTimeout(() => { drag = null; placeMenu(); }, 0);
@@ -1612,7 +1651,7 @@ let panelWheel = null;
 function openPanel(kind) {
   const list = panelRegions(); if (!list.length) return;
   closeMore();
-  S.panel = { kind, side: 'in', orig: list.map((f) => ({ id: f.region.id, gain: f.region.gain ?? 1, fadeIn: f.region.fadeIn || 0, fadeOut: f.region.fadeOut || 0 })) };
+  S.panel = { kind, side: 'in', orig: list.map((f) => snapFade(f.region)) };
   const el = $('#rpanel');
   const many = list.length > 1 ? ` · ${list.length} regiones` : '';
   if (kind === 'gain') {
@@ -1634,7 +1673,8 @@ function openPanel(kind) {
         <div class="wheel" id="rp-wheel"></div>
         <button class="rp-step" data-step="0.01">+</button><button class="rp-step" data-step="0.1">+0.1</button></div>
       <div class="rp-chips">${[0, 0.05, 0.1, 0.25, 0.5, 1, 2].map((d) => `<button data-set="${d}">${d === 0 ? 'Sin fade' : fmtSec(d)}</button>`).join('')}</div>
-      <div class="rp-hint">Toca el valor de arriba para escribirlo · ${many ? 'se aplica a todas' : `la región dura ${fmtSec(r.length)}`}</div>`;
+      <div class="rp-shapes" id="rp-shapes"></div>
+      <div class="rp-hint" id="rp-shint"></div>`;
     panelWheel = makeWheel($('#rp-wheel'), { min: 0, max: 10, step: 0.01, pxPerUnit: 140, minor: 0.05, major: 0.5,
       label: (u) => (u === 0 ? '0' : u < 1 ? `${Math.round(u * 1000)}` : `${u.toFixed(1)}s`), value: r.fadeIn || 0, onChange: (v) => setPanelValue(v, false) });
   }
@@ -1658,18 +1698,35 @@ function setPanelValue(v, moveWheel = true) {
     for (const f of list) {
       const r = f.region, other = S.panel.side === 'in' ? r.fadeOut || 0 : r.fadeIn || 0;
       const x = clamp(Math.round(v * 100) / 100, 0, Math.max(0, r.length - other));
-      if (S.panel.side === 'in') r.fadeIn = x; else r.fadeOut = x;
+      if (S.panel.side === 'in') { r.fadeIn = x; if (x > 0 && !r.fadeInShape) r.fadeInShape = 'suave'; }
+      else { r.fadeOut = x; if (x > 0 && !r.fadeOutShape) r.fadeOutShape = 'suave'; }
     }
   }
   if (moveWheel && panelWheel) panelWheel.set(panelValue());
   paintPanel();
   if (!panelRaf) panelRaf = requestAnimationFrame(() => { panelRaf = 0; list.forEach((f) => redrawRegion(f.region.id)); });
 }
+const SHAPE_HINT = {
+  suave: 'Curva en "S": entra y sale sin brusquedad. La mejor para voces y pedacitos.',
+  natural: 'Como se apaga un sonido de verdad: baja rápido y deja una colita. La clásica para terminar canciones.',
+  lineal: 'Línea recta. Sencilla; a la mitad se siente un poco hueca.',
+  potente: 'Mantiene el volumen casi hasta el final y cae rápido. Para encimar dos regiones (crossfade).',
+};
+function snapFade(r) { return { id: r.id, gain: r.gain ?? 1, fadeIn: r.fadeIn || 0, fadeOut: r.fadeOut || 0, fadeInShape: r.fadeInShape, fadeOutShape: r.fadeOutShape }; }
+function paintShapes(r) {
+  const out = S.panel.side === 'out', cur = (out ? r.fadeOutShape : r.fadeInShape) || 'potente';
+  const has = out ? r.fadeOut > 0 : r.fadeIn > 0;
+  $('#rp-shapes').innerHTML = Object.entries(FADE_SHAPES).map(([k, v]) => `<button data-shape="${k}" class="${k === cur ? 'on' : ''}" aria-label="Curva ${v.name}">
+      <svg viewBox="0 0 100 60" preserveAspectRatio="none"><polyline points="${fadeCurvePath(k, out).map((p) => { const [x, y] = p.split(','); return `${x},${(y * 0.52 + 4).toFixed(1)}`; }).join(' ')}" fill="none" stroke="currentColor" stroke-width="2.4" vector-effect="non-scaling-stroke"/></svg>
+      <span>${v.name}</span></button>`).join('');
+  $('#rp-shint').innerHTML = `<b>${out ? 'Salida' : 'Entrada'}</b>: ${out ? 'el volumen baja hasta silencio al final' : 'el volumen sube desde silencio al inicio'} de la región. ${has ? SHAPE_HINT[cur] : 'Elige cuánto dura arriba (o arrastra la agarradera de la esquina de la región).'}`;
+}
 function paintPanel() {
   if (!S.panel) return;
   const f = panelRegions()[0]; if (!f) return;
   if (S.panel.kind === 'gain') $('#rp-val').textContent = fmtDb(toDb(f.region.gain ?? 1));
   else {
+    paintShapes(f.region);
     $('#rp-in').textContent = fmtSec(f.region.fadeIn || 0);
     $('#rp-out').textContent = fmtSec(f.region.fadeOut || 0);
     document.querySelectorAll('#rpanel [data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === S.panel.side));
@@ -1689,11 +1746,12 @@ function redrawRegion(id) {
 function closePanel(save) {
   const P = S.panel; if (!P) return;
   S.panel = null; panelWheel = null;
-  const now = P.orig.map((o) => { const f = findRegion(o.id); return f && { f, gain: f.region.gain ?? 1, fadeIn: f.region.fadeIn || 0, fadeOut: f.region.fadeOut || 0 }; }).filter(Boolean);
+  const now = P.orig.map((o) => { const f = findRegion(o.id); return f && { f, v: snapFade(f.region) }; }).filter(Boolean);
+  const fields = (o) => ({ gain: o.gain, fadeIn: o.fadeIn, fadeOut: o.fadeOut, fadeInShape: o.fadeInShape, fadeOutShape: o.fadeOutShape });
   // se regresa al valor original y, si cambió, se aplica como UN paso de deshacer
-  P.orig.forEach((o) => { const f = findRegion(o.id); if (f) Object.assign(f.region, { gain: o.gain, fadeIn: o.fadeIn, fadeOut: o.fadeOut }); });
-  const changed = now.some((n, i) => Math.abs(n.gain - P.orig[i].gain) > 1e-6 || n.fadeIn !== P.orig[i].fadeIn || n.fadeOut !== P.orig[i].fadeOut);
-  if (save && changed) commit(() => now.forEach((n) => Object.assign(n.f.region, { gain: n.gain, fadeIn: n.fadeIn, fadeOut: n.fadeOut })));
+  P.orig.forEach((o) => { const f = findRegion(o.id); if (f) Object.assign(f.region, fields(o)); });
+  const changed = now.some((n, i) => { const a = n.v, b = P.orig[i]; return Math.abs(a.gain - b.gain) > 1e-6 || a.fadeIn !== b.fadeIn || a.fadeOut !== b.fadeOut || a.fadeInShape !== b.fadeInShape || a.fadeOutShape !== b.fadeOutShape; });
+  if (save && changed) commit(() => now.forEach((n) => Object.assign(n.f.region, fields(n.v))));
   else { P.orig.forEach((o) => engine.setRegionGain(o.id, o.gain)); renderStudio(); }
 }
 $('#rpanel').addEventListener('click', (e) => {
@@ -1710,6 +1768,12 @@ $('#rpanel').addEventListener('click', (e) => {
   if (side) { S.panel.side = side.dataset.side; panelWheel && panelWheel.set(panelValue()); paintPanel(); return; }
   const chip = e.target.closest('[data-set]');
   if (chip) { setPanelValue(parseFloat(chip.dataset.set)); tapFeedback(); return; }
+  const sh = e.target.closest('[data-shape]');
+  if (sh) {
+    const k = S.panel.side === 'in' ? 'fadeInShape' : 'fadeOutShape';
+    panelRegions().forEach((f) => { f.region[k] = sh.dataset.shape; redrawRegion(f.region.id); });
+    paintPanel(); tapFeedback(); return;
+  }
   if (e.target.closest('#rp-val')) {
     // escribir el número exacto, ej. -6.8
     const b = $('#rp-val');
@@ -1786,6 +1850,7 @@ function openMore() {
     <button data-more="entrecortado"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2"/></svg><span>Entrecortado</span><em>Tremolo + RV</em><i></i></button>
     ${single ? `<button data-more="fx">${icon('ic-sparkle', 'sm')}<span>Efectos de corte</span><i>›</i></button>
     <button data-more="name">${icon('ic-edit', 'sm')}<span>Nombre</span><i></i></button>` : ''}
+    ${ids.some((id) => findRegion(id)?.region.orig) ? `<button data-more="nofx"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><span>Quitar efectos</span><em>Original</em><i></i></button>` : ''}
     ${ids.length > 1 ? `<button data-more="none">${icon('ic-close', 'sm')}<span>Quitar selección</span><i></i></button>` : ''}`;
   $('#rmore').classList.remove('hidden');
   placeMore();
@@ -1816,6 +1881,7 @@ $('#rmore').addEventListener('click', (e) => {
   else if (k === 'join') joinRegions(selectedIds());
   else if (k === 'entrecortado') applyRegionPreset('Entrecortado', selectedIds());
   else if (k === 'univerb') univerbSheet(selectedIds());
+  else if (k === 'nofx') removeRegionEffects(selectedIds());
   else if (k === 'fx') enterCut();
   else if (k === 'name') $('#r-rename').click();
   else if (k === 'none') { S.multi = []; renderStudio(); }
@@ -1890,7 +1956,9 @@ async function applyRegionPreset(name, ids, custom) {
       const id = uid(), nm = `${r.name} · ${name}`;
       engine.registerBuffer(id, fin);
       await store.saveAudio(id, encodeWavFloat(fin), nm);
-      made.push({ f, region: { ...clone(r), id: uid(), name: nm, audioId: id, offset: 0, length: fin.duration, gain: 1, fadeIn: 0, fadeOut: 0 } });
+      const base = restorePieces(r)[0]?.name || r.name;
+      made.push({ f, region: { ...clone(r), id: uid(), name: `${base} · ${name}`, audioId: id, offset: 0, length: fin.duration, gain: 1, fadeIn: 0, fadeOut: 0,
+        orig: makeOrig([r], r.start) } });
     }
     commit(() => made.forEach(({ f, region }) => {
       f.track.regions = [...clearRange(f.track.regions.filter((x) => x.id !== f.region.id), region.start, region.start + region.length), region];
@@ -1989,9 +2057,26 @@ $('#r-del').addEventListener('click', () => {
   tapFeedback(); toast('Región borrada · ↶ para deshacer');
 });
 /** Sombras de los fades sobre la región: triángulo oscuro al inicio y al final. */
+/** Dibujo del fade encima de la región: la curva REAL (la misma con la que suena) y oscuro lo que se apaga. */
+function fadeCurvePath(shape, out) {
+  const f = (FADE_SHAPES[shape] || FADE_SHAPES.potente).f, pts = [];
+  for (let i = 0; i <= 32; i++) { const x = i / 32, g = f(out ? 1 - x : x); pts.push(`${(x * 100).toFixed(2)},${(100 - g * 100).toFixed(2)}`); }
+  return pts;
+}
 function fadeHtml(r, scale) {
   const fi = r.fadeIn || 0, fo = r.fadeOut || 0;
-  return (fi > 0 ? `<i class="r-fade in" style="width:${fi * scale}px"></i>` : '') + (fo > 0 ? `<i class="r-fade out" style="width:${fo * scale}px"></i>` : '');
+  const one = (side, w, shape) => {
+    const pts = fadeCurvePath(shape, side === 'out');
+    return `<svg class="r-fade ${side}" style="width:${w * scale}px" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M${pts.join('L')}L${side === 'out' ? '100,0L0,0' : '100,0L0,0'}Z" fill="rgba(0,0,0,.5)"/>
+      <polyline points="${pts.join(' ')}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
+  };
+  return (fi > 0 ? one('in', fi, r.fadeInShape) : '') + (fo > 0 ? one('out', fo, r.fadeOutShape) : '');
+}
+/** Agarraderas del fade (arriba, en las esquinas), como BandLab: arrastras y el fade crece o se achica. */
+function fadeHandles(r, scale) {
+  return `<i class="r-fh in" data-fadeh="in" style="left:${(r.fadeIn || 0) * scale}px" aria-label="Fade de entrada: arrastra"></i>`
+    + `<i class="r-fh out" data-fadeh="out" style="right:${(r.fadeOut || 0) * scale}px" aria-label="Fade de salida: arrastra"></i>`;
 }
 /** Corta una región en dos (en `at` segundos desde su inicio). El fade de entrada se queda en el pedazo
  *  izquierdo y el de salida en el derecho. El izquierdo conserva la id. */
@@ -1999,6 +2084,52 @@ function splitPieces(r, at) {
   const left = { ...clone(r), length: at, fadeOut: 0 };
   const right = { ...clone(r), id: uid(), start: r.start + at, offset: r.offset + at, length: r.length - at, fadeIn: 0 };
   return [left, right];
+}
+// ---------- Regresar una región a como era antes de los efectos ----------
+// Cuando se le "hornea" un efecto a una región (Entrecortado, Univerb, efectos de corte), la región nueva guarda
+// `orig`: de qué audio(s) original(es) salió y en qué segundo de la canción quedaba su inicio (t0).
+// Así, aunque después la muevas o la cortes, se puede volver al audio original de ese mismo pedazo.
+const ORIG_KEYS = ['audioId', 'name', 'start', 'offset', 'length', 'gain', 'fadeIn', 'fadeOut', 'fadeInShape', 'fadeOutShape'];
+function origPiece(r) { const o = {}; ORIG_KEYS.forEach((k) => { if (r[k] !== undefined) o[k] = r[k]; }); return o; }
+/** Los pedazos ORIGINALES (sin efectos) que corresponden a la ventana de tiempo de la región `r`, ya en su lugar actual. */
+function restorePieces(r) {
+  if (!r.orig) return [origPiece(r)];
+  const delta = (r.start - r.offset) - r.orig.t0;           // cuánto se movió desde que se le puso el efecto
+  const W0 = r.orig.t0 + r.offset, W1 = W0 + r.length;      // su ventana, en el tiempo de cuando se horneó
+  const out = [];
+  for (const o of r.orig.pieces) {
+    const a = Math.max(W0, o.start), b = Math.min(W1, o.start + o.length);
+    if (b - a < 0.002) continue;
+    out.push({ ...o, start: a + delta, offset: o.offset + (a - o.start), length: b - a,
+      fadeIn: a > o.start + 1e-6 ? 0 : o.fadeIn || 0, fadeOut: b < o.start + o.length - 1e-6 ? 0 : o.fadeOut || 0 });
+  }
+  return out;
+}
+/** Lo que se guarda en `orig` al hornear un efecto sobre las regiones `rs`, recortado a [T0, T1]. */
+function makeOrig(rs, t0, T0 = -Infinity, T1 = Infinity) {
+  const pieces = [];
+  for (const r of rs) for (const p of restorePieces(r)) {
+    const a = Math.max(T0, p.start), b = Math.min(T1, p.start + p.length);
+    if (b - a < 0.002) continue;
+    pieces.push({ ...p, start: a, offset: p.offset + (a - p.start), length: b - a,
+      fadeIn: a > p.start + 1e-6 ? 0 : p.fadeIn || 0, fadeOut: b < p.start + p.length - 1e-6 ? 0 : p.fadeOut || 0 });
+  }
+  return { t0, pieces };
+}
+/** Quita TODOS los efectos de las regiones: vuelven a su audio original (con su ganancia y fades de antes). */
+function removeRegionEffects(ids) {
+  const list = ids.map((id) => findRegion(id)).filter((f) => f && f.region.orig);
+  if (!list.length) return toast('Esta región no tiene efectos puestos');
+  if (engine.playing) stopPlayback();
+  const newIds = [];
+  commit(() => list.forEach(({ track, region: r }) => {
+    const back = restorePieces(r).map((p) => ({ ...p, id: uid() }));
+    newIds.push(...back.map((b) => b.id));
+    track.regions = [...track.regions.filter((x) => x.id !== r.id), ...back];
+  }));
+  if (newIds.length) { S.sel = { trackId: findRegion(newIds[0]).track.id, regionId: newIds[0] }; S.multi = newIds.length > 1 ? newIds : []; }
+  renderStudio(); tapFeedback();
+  toast(`Listo: ${list.length > 1 ? 'las regiones quedaron' : 'la región quedó'} como el original ✨ · ↶ para deshacer`);
 }
 /** Deja libre el tiempo [T0, T1] en una pista: lo que había ahí se recorta (lo de antes y lo de después se queda). */
 function clearRange(regions, T0, T1, keep) {
@@ -2430,7 +2561,8 @@ function effectsSheet(trackId) {
     <div class="sheet-foot row-btns">
       <button class="btn primary" data-a="add">${icon('ic-add', 'sm')}Agregar efecto</button>
       <button class="btn" data-a="save">${icon('ic-save', 'sm')}Guardar preset</button>
-    </div>`;
+    </div>
+    ${(t.effects || []).length ? `<button class="btn" data-a="clearfx" style="width:calc(100% - 32px);margin:0 16px 12px;justify-content:center">${icon('ic-delete', 'sm')}Quitar todos los efectos de la pista</button>` : ''}`;
     const handlers = {};
     (t.effects || []).forEach((fx) => EFFECTS[fx.type].params.forEach((pd) => {
       if (!pd.options) handlers[`${fx.id}:${pd.key}`] = (v) => { fx.params[pd.key] = v; t.presetName = null; return fmtParam(pd, v); };
@@ -2469,6 +2601,11 @@ function effectsSheet(trackId) {
       if (del) { commit(() => { t.effects = t.effects.filter((x) => x.id !== del.dataset.delfx); t.presetName = null; }, { restart: false }); return refreshSheet(); }
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (a === 'add') addEffectSheet(trackId);
+      if (a === 'clearfx') {
+        commit(() => { t.effects = []; t.presetName = null; }, { restart: false });
+        toast('Pista sin efectos, como el original ✨ · ↶ para deshacer');
+        return refreshSheet();
+      }
       if (a === 'save') {
         if (!t.effects.length) return toast('Agrega efectos antes de guardar el preset');
         const name = await dialog({ title: 'Guardar preset', value: '', placeholder: 'Ej. Mi voz trap', ok: 'Guardar' });

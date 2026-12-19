@@ -69,7 +69,7 @@ en el celular que en la compu.
 
 ### Cómo se trabaja y se publica
 - Todo es HTML/CSS/JS sin frameworks: `index.html`, `css/app.css`, `js/*.js`, `sw.js` (funciona sin internet).
-- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.54`). Súbela en cada cambio y escribe el commit así:
+- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.55`). Súbela en cada cambio y escribe el commit así:
   `v0.51: qué cambió, en palabras de Abraham`.
 - Cada push a `main` publica la web en GitHub Pages y arma el APK (`.github/workflows/apk.yml`), que la app detecta
   sola (Respaldo y app › Buscar actualización; también al regresar a la app). Los cambios solo en `.md` o `pruebas/`
@@ -129,6 +129,13 @@ en el celular que en la compu.
     Bluetooth reales** (riesgo: que Android pase los audífonos a "modo llamada" al abrir el micrófono).
   - v0.54: chirridos ~9 dB más fuertes (80 ms casi planos) y, en el APK, `normalAudio()` regresa Android a modo
     música si al abrir el micrófono lo pasó a "modo llamada" (los Bluetooth se oían bajito). Sin probar en el celular.
+  - v0.55 (19 dic): **Quitar efectos** en ⋮ (regresa la región al audio original: al hornear un efecto la región
+    guarda `orig = {t0, pieces}`; `restorePieces` funciona aunque la muevas o la cortes) y «Quitar todos los efectos de
+    la pista» en la hoja de efectos. **Fades profesionales**: 4 curvas (`FADE_SHAPES` en engine.js: suave = S/coseno
+    (nueva por defecto), natural = x², lineal, potente = seno/igual potencia, la de antes; las regiones viejas la
+    conservan), curva real dibujada sobre la región, agarraderas arrastrables en las esquinas de arriba (como BandLab)
+    y selector de curva con explicación en el panel. Probado en navegador (ganancias exactas: suave mitad 0.5,
+    natural mitad 0.25); falta probar el arrastre con el dedo en el celular.
 - Antes: v0.50 (Entrecortado y Univerb en los ⋮ del menú flotante, aplicados solo a la región con su cola).
 - Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
   chip del celular) como respaldo cuando se acaben los créditos de la web.

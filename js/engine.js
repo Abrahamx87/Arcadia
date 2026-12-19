@@ -486,15 +486,30 @@ export class Engine {
 }
 
 // ---------- Fade de entrada / salida de una región ----------
-/** Curva suave (seno): cómo sube el volumen en un fade de entrada (0 → 1). */
-const fadeCurve = (x) => Math.sin(Math.max(0, Math.min(1, x)) * Math.PI / 2);
+/**
+ * Formas de fade (cómo sube el volumen en una entrada, de 0 a 1; la salida es el espejo).
+ * - suave:   curva en "S" (coseno). Empieza y termina sin brusquedad: la mejor para voces y pedacitos.
+ * - natural: exponencial (x²). En la salida baja rápido y deja una colita larga, como se apaga un sonido real;
+ *            la clásica para terminar una canción.
+ * - lineal:  recta. Simple, se siente un poco "hueca" a la mitad.
+ * - potente: igual potencia (seno). Mantiene el volumen casi completo y cae al final; ideal para encimar
+ *            dos regiones (crossfade). Era la que había antes: las regiones viejas la conservan.
+ */
+export const FADE_SHAPES = {
+  suave: { name: 'Suave', f: (x) => 0.5 - 0.5 * Math.cos(Math.PI * x) },
+  natural: { name: 'Natural', f: (x) => x * x },
+  lineal: { name: 'Lineal', f: (x) => x },
+  potente: { name: 'Potente', f: (x) => Math.sin(x * Math.PI / 2) },
+};
+const shapeOf = (k) => (FADE_SHAPES[k] || FADE_SHAPES.potente).f;
+const fadeCurve = (x, k) => shapeOf(k)(Math.max(0, Math.min(1, x)));
 /** Cuánto suena la región en el segundo `local` (0 = su inicio), solo por sus fades. */
 export function fadeAt(r, local) {
   let fi = r.fadeIn || 0, fo = r.fadeOut || 0;
   if (fi + fo > r.length && fi + fo > 0) { const k = r.length / (fi + fo); fi *= k; fo *= k; } // si recortaste la región
   let g = 1;
-  if (fi > 0 && local < fi) g *= fadeCurve(local / fi);
-  if (fo > 0 && local > r.length - fo) g *= fadeCurve((r.length - local) / fo);
+  if (fi > 0 && local < fi) g *= fadeCurve(local / fi, r.fadeInShape);
+  if (fo > 0 && local > r.length - fo) g *= fadeCurve((r.length - local) / fo, r.fadeOutShape);
   return g;
 }
 /**
@@ -505,7 +520,7 @@ export function scheduleFades(param, r, when, skip, base) {
   let fi = r.fadeIn || 0, fo = r.fadeOut || 0;
   if (fi + fo > r.length && fi + fo > 0) { const k = r.length / (fi + fo); fi *= k; fo *= k; }
   if (!(fi > 0) && !(fo > 0)) return;
-  const N = 64;
+  const N = 128;
   const curve = (a, b, dur) => {
     // de la posición local a → b, en dur segundos
     const arr = new Float32Array(N);
