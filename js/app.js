@@ -34,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.57';
+const VERSION = '0.58';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -967,10 +967,25 @@ function layoutPlayhead() {
   ph.style.left = headerW() + lead() + 'px';
   ph.style.height = Math.max(0, Math.min(30 + Math.max(1, S.project.tracks.length) * ROW_H + 64, wrap.clientHeight) - 12) + 'px';
 }
-let tickN = 0;
+let tickN = 0, lastTickAt = 0;
+const lineDiag = { stalls: 0, errors: 0, lastError: '' };
 function tick() {
   // Solo el estudio usa este ciclo: si ya no hay proyecto abierto (o suena el reproductor de la biblioteca), se detiene.
   if (!engine.playing || !S.project || player.project) { raf = 0; return; }
+  raf = requestAnimationFrame(tick);          // se agenda PRIMERO: si algo falla abajo, la línea no se muere
+  lastTickAt = performance.now();
+  try { tickBody(); } catch (e) { lineDiag.errors++; lineDiag.lastError = String(e && e.message || e).slice(0, 120); }
+}
+// Vigilante: si el celular deja de dar cuadros de animación (pasa en Android) mientras suena, la línea
+// se sigue moviendo con un reloj normal y se intenta reanudar la animación.
+setInterval(() => {
+  if (!engine.playing || !S.project || player.project) return;
+  if (performance.now() - lastTickAt < 250) return;
+  lineDiag.stalls++;
+  try { tickBody(); } catch (e) { lineDiag.errors++; lineDiag.lastError = String(e && e.message || e).slice(0, 120); }
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
+}, 100);
+function tickBody() {
   updatePlayhead(true, engine.visualPosition());
   if (++tickN % 12 === 0) { ensureTiles(); ensureRuler(); }
   // (el menú flotante se mueve solo con las pistas)
@@ -981,7 +996,6 @@ function tick() {
   } else if (engine.position > timelineLength()) {
     stopPlayback();
   }
-  raf = requestAnimationFrame(tick);
 }
 function startPlayback() {
   engine.ensure();
@@ -2979,6 +2993,29 @@ function modeNote(m) {
   if (!m || m.modeBefore == null || (m.modeBefore === 0 && !m.scoBefore)) return '';
   return `<br><small style="opacity:.6">Android había puesto modo llamada (${m.modeBefore}${m.scoBefore ? ', SCO' : ''}) → lo regresé a música (${m.mode}).</small>`;
 }
+/** Números de la línea blanca: si se vuelve a trabar, Abraham le saca captura a esto y se ve la causa. */
+function lineDiagSheet() {
+  const c = engine.ensure();
+  const paint = (el) => {
+    const d = engine.diag, ts = c.getOutputTimestamp ? c.getOutputTimestamp() : {};
+    const row = (k, v) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #222"><span>${k}</span><b style="font-variant-numeric:tabular-nums">${v}</b></div>`;
+    el.querySelector('#ld').innerHTML = row('Versión', VERSION) + row('Sonando', engine.playing ? 'sí' : 'no')
+      + row('Línea / audio', `${engine.visualPosition().toFixed(2)} s / ${engine.position.toFixed(2)} s`)
+      + row('Reloj del audio', c.currentTime.toFixed(2) + ' s') + row('Estado del audio', c.state)
+      + row('Retraso que dice Android', `${Math.round((c.outputLatency || 0) * 1000)} + ${Math.round((c.baseLatency || 0) * 1000)} ms`)
+      + row('Medida de salida', `${(ts.contextTime || 0).toFixed(2)} s · hace ${Math.round(performance.now() - (ts.performanceTime || 0))} ms`)
+      + row('Sincronía', `${engine.syncMs || 0} ms · ${esc(routeLabel())}`)
+      + row('Cuadros perdidos (vigilante)', lineDiag.stalls) + row('Medidas raras descartadas', d.badTs)
+      + row('Retraso absurdo', d.badLat ? `${d.badLat} (${d.lastBadLat})` : 0) + row('Línea rescatada', d.frozen)
+      + row('Errores', lineDiag.errors ? `${lineDiag.errors}: ${esc(lineDiag.lastError)}` : 0);
+  };
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Diagnóstico de la línea') + `<div class="sheet-body"><div class="sub">Si la línea blanca se traba, abre esto <b>mientras suena</b> y mándame captura 📸</div><div id="ld" style="font-size:14px"></div></div>`;
+    paint(el);
+    const iv = setInterval(() => { if (!el.isConnected) return clearInterval(iv); paint(el); }, 300);
+    el.onclick = (e) => { if (e.target.closest('[data-x]')) closeSheet(); };
+  });
+}
 function syncLabel(v) { return v === 0 ? 'Automático' : (v > 0 ? `línea ${v} ms más lenta` : `línea ${-v} ms más rápida`); }
 function projectSheet() {
   openSheet((el) => {
@@ -2990,6 +3027,7 @@ function projectSheet() {
       <button class="sheet-item" data-a="snap">${icon('ic-tune')}Ajustar a la cuadrícula<span class="switch ${S.settings.snap ? 'on' : ''}" style="margin-left:auto"></span></button>
       ${rangeField('Compensar retraso al grabar', 'lat', 0, 400, 5, S.settings.latencyMs, S.settings.latencyMs + ' ms')}
       <div class="sub" style="margin:-4px 0 10px">Si tu voz grabada queda atrasada respecto a la pista, súbelo poco a poco.</div>
+      <button class="sheet-item" data-a="linediag">${icon('ic-metro')}Diagnóstico de la línea<span class="hint">si la línea se traba</span></button>
       <button class="sheet-item" data-a="autocalib">${icon('ic-metro')}Calibrar automático 🎙️<span class="hint">5 segundos</span></button>
       <button class="sheet-item" data-a="calib">${icon('ic-metro')}Calibrar sincronía con tus oídos<span class="hint">${S.settings.calibMs != null ? `medido: ${S.settings.calibMs} ms` : '20 segundos'}</span></button>
       ${outRoute.key !== 'default' ? `<div class="sub" style="margin:4px 0 -2px">Sonando por: <b>${esc(routeLabel())}</b> (cada aparato guarda su propia sincronía)</div>` : ''}
@@ -3019,6 +3057,7 @@ function projectSheet() {
       }
       if (a === 'calib') { closeSheet(); calibrateSync(); return; }
       if (a === 'autocalib') { closeSheet(); autoCalibrate(); return; }
+      if (a === 'linediag') { closeSheet(); lineDiagSheet(); return; }
       if (a === 'metro') { S.settings.metronome = engine.metronome = !S.settings.metronome; saveSettings(); refreshSheet(); if (engine.playing) startPlayback(); }
       if (a === 'snap') { S.settings.snap = !S.settings.snap; saveSettings(); refreshSheet(); }
       if (a === 'export') { closeSheet(); exportSong(); }

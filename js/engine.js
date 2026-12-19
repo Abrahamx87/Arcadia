@@ -10,6 +10,8 @@ const PEAKS_PER_SEC = 1000; // detalle de la onda: 1000 puntos por segundo
 
 export class Engine {
   constructor() {
+    /** Contadores para el «Diagnóstico de la línea» (ayudan a encontrar fallas que solo pasan en el celular). */
+    this.diag = { badLat: 0, lastBadLat: null, badTs: 0, frozen: 0 };
     this.ctx = null;
     this.buffers = new Map();   // audioId -> AudioBuffer
     this.peaks = new Map();     // audioId -> { min, max }
@@ -232,7 +234,9 @@ export class Engine {
     const ts = this.ctx.getOutputTimestamp ? this.ctx.getOutputTimestamp() : null;
     // Lo que de verdad está saliendo por la bocina (o audífonos) va atrasado respecto a lo que la
     // app ya mandó a sonar. Se usan dos medidas del celular y se toma la más atrasada.
-    const lat = (this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0);
+    let lat = (this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0);
+    // Android a veces reporta un retraso absurdo (varios segundos): con eso la línea nunca arrancaba.
+    if (!(lat >= 0) || lat > 0.8) { this.diag.badLat++; this.diag.lastBadLat = lat; lat = 0.15; } // valor normal de un celular
     let ctxTime = this.ctx.currentTime - lat;
     if (ts && ts.performanceTime > 0 && ts.contextTime > 0) {
       // Android a veces manda una medida VIEJA o trabada (el reloj del audio no avanza en ella aunque la
@@ -245,6 +249,7 @@ export class Engine {
       const stuck = now - k.at > 250;                     // la medida lleva rato sin moverse
       const extra = ctxTime - est;
       if (!stuck && age >= -50 && age < 1000 && extra >= 0 && extra < 0.6) ctxTime = est;
+      else this.diag.badTs++;
     }
     return ctxTime;
   }
@@ -262,7 +267,17 @@ export class Engine {
     const audio = this.startPos + (ctxTime - this.startCtxTime);
     // En vivo: la línea no avanza hasta que de verdad empieza a sonar (son milisegundos),
     // así lo que está bajo la línea es exactamente lo que escuchas.
-    if (audio <= this.startPos) { this._clk = null; return this.startPos; }
+    if (audio <= this.startPos) {
+      // Seguro: si el audio ya lleva más de 1 s sonando y la línea sigue sin arrancar, algo del celular
+      // está mintiendo: se usa el reloj del audio directo (con un atraso normal) para que la línea SÍ avance.
+      const ran = this.ctx.currentTime - this.startCtxTime;
+      if (ran > 1.6) {
+        this.diag.frozen++;
+        const fallback = this.startPos + ran - 0.1 - (this.syncMs || 0) / 1000;
+        if (fallback > this.startPos) { this._clk = null; this._lastVis = Math.max(this._lastVis || 0, fallback); return this._lastVis; }
+      }
+      this._clk = null; return this.startPos;
+    }
     // Reloj liso: avanza con la pantalla y se empareja con el sonido cambiando su velocidad
     // como máximo un 20 %, así nunca da brincos.
     const c = this._clk || (this._clk = { p: audio, t: now });

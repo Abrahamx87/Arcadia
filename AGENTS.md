@@ -69,7 +69,7 @@ en el celular que en la compu.
 
 ### Cómo se trabaja y se publica
 - Todo es HTML/CSS/JS sin frameworks: `index.html`, `css/app.css`, `js/*.js`, `sw.js` (funciona sin internet).
-- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.57`). Súbela en cada cambio y escribe el commit así:
+- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.58`). Súbela en cada cambio y escribe el commit así:
   `v0.51: qué cambió, en palabras de Abraham`.
 - Cada push a `main` publica la web en GitHub Pages y arma el APK (`.github/workflows/apk.yml`), que la app detecta
   sola (Respaldo y app › Buscar actualización; también al regresar a la app). Los cambios solo en `.md` o `pruebas/`
@@ -142,6 +142,11 @@ en el celular que en la compu.
   - v0.57: arreglo de la línea blanca congelada mientras suena: `heardTime()` ya no confía en un
     `getOutputTimestamp` viejo/trabado de Android (debe ser fresco, avanzar y tener 0–0.6 s de atraso creíble).
     Reproducido en navegador con un reloj trabado (antes 00:00.0 tras 2 s, ahora 00:01.9).
+  - v0.58: la línea se volvió a trabar en su celular. Se blindaron las otras dos causas posibles: Android deja de dar
+    cuadros de animación (vigilante `setInterval` que mueve la línea y re-arma rAF; `tick` agenda primero y atrapa
+    errores) y retraso de salida absurdo (>0.8 s → 0.15 s; rescate si el audio lleva >1.6 s y la línea no arranca).
+    Nuevo «Diagnóstico de la línea» en ⋮ › Proyecto (contadores en `engine.diag` y `lineDiag`) para que mande captura.
+    Causa real en su celular aún sin confirmar.
 - Antes: v0.50 (Entrecortado y Univerb en los ⋮ del menú flotante, aplicados solo a la región con su cola).
 - Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
   chip del celular) como respaldo cuando se acaben los créditos de la web.
