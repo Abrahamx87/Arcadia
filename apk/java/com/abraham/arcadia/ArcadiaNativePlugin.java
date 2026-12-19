@@ -113,6 +113,27 @@ public class ArcadiaNativePlugin extends Plugin {
         return o;
     }
 
+    /**
+     * Al abrir el micrófono, Android a veces pasa el sonido a "modo llamada": los audífonos Bluetooth se
+     * oyen bajito (usan el volumen de llamada) y peor. Esto lo regresa al modo normal de música.
+     */
+    @PluginMethod
+    public void normalAudio(PluginCall call) {
+        JSObject o = new JSObject();
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            o.put("modeBefore", am.getMode());
+            o.put("scoBefore", am.isBluetoothScoOn());
+            try {
+                if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice();
+                if (am.isBluetoothScoOn()) { am.stopBluetoothSco(); am.setBluetoothScoOn(false); }
+                am.setMode(AudioManager.MODE_NORMAL);
+            } catch (Throwable ignored) {}
+            o.put("mode", am.getMode());
+        }
+        call.resolve(o);
+    }
+
     @PluginMethod
     public void audioRoute(PluginCall call) {
         if (routeCb == null) {

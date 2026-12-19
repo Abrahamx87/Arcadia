@@ -89,3 +89,8 @@ export async function watchRoute(fn) {
     return true;
   } catch (e) { return false; } // app vieja sin esta función: se actualiza sola
 }
+/** Si Android puso el audio en "modo llamada" (pasa al abrir el micrófono), lo regresa a modo música. */
+export async function normalAudio() {
+  if (!isApp()) return null;
+  try { return await N().normalAudio(); } catch (e) { return null; }
+}

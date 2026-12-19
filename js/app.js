@@ -34,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.53';
+const VERSION = '0.54';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2788,7 +2788,7 @@ function autoCalibrate() {
       if (busy) return; busy = true;
       res.textContent = ''; el.querySelector('#ac-n').textContent = 'Escuchando…'; el.querySelector('#ac-sub').textContent = 'no hagas ruido';
       try {
-        const m = await measureLoop(ctx, (f) => { bar.style.width = (f * 100).toFixed(0) + '%'; });
+        const m = await measureLoop(ctx, (f) => { bar.style.width = (f * 100).toFixed(0) + '%'; }, native.isApp() ? native.normalAudio : null);
         const reported = Math.round(engine.reportedLatency() * 1000);
         const by = S.settings.syncBy || {};
         let mic;
@@ -2803,11 +2803,11 @@ function autoCalibrate() {
         const out = Math.max(0, m.loopMs - mic);
         const sync = clamp(Math.round((out - reported) / 5) * 5, -400, 600);
         setRouteSync(sync, Math.round(out));
-        res.innerHTML = `Tu sonido tarda <b>${Math.round(out)} ms</b> en llegar a tus oídos (el celular decía ${reported} ms).<br>Listo: la línea blanca ya va al tiempo ✅ <small style="opacity:.6">(${m.hits}/8 chirridos, ±${m.spread} ms)</small>`
+        res.innerHTML = `Tu sonido tarda <b>${Math.round(out)} ms</b> en llegar a tus oídos (el celular decía ${reported} ms).<br>Listo: la línea blanca ya va al tiempo ✅ <small style="opacity:.6">(${m.hits}/8 chirridos, ±${m.spread} ms)</small>` + modeNote(m.mode)
           + (head && S.settings.micInMs == null ? '<br><small style="opacity:.7">Tip: haz esta misma calibración una vez con la bocina (sin audífonos) y la de los audífonos sale aún más exacta.</small>' : '');
         tapFeedback();
       } catch (e) {
-        res.textContent = e.message || 'No se pudo medir. Inténtalo otra vez.';
+        res.innerHTML = esc(e.message || 'No se pudo medir. Inténtalo otra vez.') + modeNote(e.mode);
       }
       busy = false; bar.style.width = '0%';
       el.querySelector('#ac-n').textContent = 'Otra vez'; el.querySelector('#ac-sub').textContent = 'toca para repetir';
@@ -2817,6 +2817,11 @@ function autoCalibrate() {
       if (e.target.closest('[data-a="ac-taps"]')) { closeSheet(); setTimeout(calibrateSync, 250); }
     };
   });
+}
+/** Notita para saber si Android puso "modo llamada" al abrir el micrófono (ayuda a encontrar fallas). */
+function modeNote(m) {
+  if (!m || m.modeBefore == null || (m.modeBefore === 0 && !m.scoBefore)) return '';
+  return `<br><small style="opacity:.6">Android había puesto modo llamada (${m.modeBefore}${m.scoBefore ? ', SCO' : ''}) → lo regresé a música (${m.mode}).</small>`;
 }
 function syncLabel(v) { return v === 0 ? 'Automático' : (v > 0 ? `línea ${v} ms más lenta` : `línea ${-v} ms más rápida`); }
 function projectSheet() {
