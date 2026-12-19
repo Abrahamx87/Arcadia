@@ -78,3 +78,14 @@ async function urlToBase64(url, size) {
   g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
   return c.toDataURL('image/jpeg', 0.85).split(',')[1];
 }
+
+// ---------- Por dónde sale el sonido ----------
+/** Avisa ahora y cada vez que cambias de bocina / cable / Bluetooth: fn({type, name, androidMs}). */
+export async function watchRoute(fn) {
+  if (!isApp()) return false;
+  try {
+    N().addListener('route', (r) => fn(r));
+    fn(await N().audioRoute());
+    return true;
+  } catch (e) { return false; } // app vieja sin esta función: se actualiza sola
+}

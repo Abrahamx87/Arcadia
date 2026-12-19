@@ -33,7 +33,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.51';
+const VERSION = '0.52';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -71,6 +71,65 @@ const S = {
 };
 engine.metronome = S.settings.metronome;
 engine.syncMs = S.settings.syncMs || 0;
+
+// ---------- Sincronía por aparato (bocina, cable, cada audífono Bluetooth) ----------
+// Cada aparato tarda distinto en sonar: los Bluetooth 150–300 ms, la bocina casi nada. Se guarda una
+// sincronía para cada uno y se cambia sola al conectar o desconectar (en la app instalada).
+let outRoute = { key: 'default', type: 'default', name: 'Este aparato' };
+const routeKey = (r) => (r.type === 'bluetooth' ? 'bt:' + r.name : r.type);
+function routeLabel(r = outRoute) {
+  return r.type === 'bluetooth' ? `🎧 ${r.name}` : r.type === 'wired' || r.type === 'usb' ? `🎧 ${r.name} (cable)` : r.type === 'speaker' ? '🔊 Bocina del celular' : 'este aparato';
+}
+/** Guarda la sincronía (y lo medido) para el aparato por el que suena ahora. */
+function setRouteSync(ms, measured) {
+  S.settings.syncMs = engine.syncMs = ms;
+  if (measured != null) S.settings.calibMs = measured;
+  if (outRoute.key !== 'default') {
+    (S.settings.syncBy ||= {})[outRoute.key] = { ms, calib: measured ?? S.settings.syncBy?.[outRoute.key]?.calib ?? null, set: true };
+  }
+  saveSettings();
+}
+function applyRoute(r) {
+  const prev = outRoute.key;
+  outRoute = { ...r, key: routeKey(r) };
+  if (outRoute.key === prev) return;
+  const by = (S.settings.syncBy ||= {});
+  // La primera vez: lo que ya tenías calibrado se queda para la bocina.
+  if (!by.speaker && outRoute.type !== 'speaker' && !S.settings.routeSeen) by.speaker = { ms: S.settings.syncMs || 0, calib: S.settings.calibMs ?? null, set: true };
+  if (outRoute.type === 'speaker' && !by.speaker) by.speaker = { ms: S.settings.syncMs || 0, calib: S.settings.calibMs ?? null, set: true };
+  const first = !S.settings.routeSeen; S.settings.routeSeen = true;
+  let cfg = by[outRoute.key];
+  if (!cfg) {
+    // Aparato nuevo: un punto de partida razonable; calibrar lo deja exacto.
+    let ms = 0;
+    if (outRoute.type === 'bluetooth') {
+      const rep = engine.ctx ? Math.round(engine.reportedLatency() * 1000) : 0;
+      ms = r.androidMs > rep + 60 ? r.androidMs - rep : 220;
+      ms = clamp(Math.round(ms / 5) * 5, 100, 450);
+    }
+    cfg = by[outRoute.key] = { ms, calib: null, set: false };
+  }
+  S.settings.syncMs = engine.syncMs = cfg.ms;
+  S.settings.calibMs = cfg.calib;
+  saveSettings();
+  if (first && outRoute.type === 'speaker') return;
+  if (outRoute.type === 'bluetooth' && !cfg.set) bluetoothSheet();
+  else toast(`${routeLabel()} · sincronía ${cfg.ms} ms ✨`);
+}
+function bluetoothSheet() {
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Audífonos Bluetooth') + `<div class="sheet-body">
+      <div class="sub" style="font-size:15px">Conectaste <b>${esc(outRoute.name)}</b> 🎧. El Bluetooth atrasa el sonido, así que ya atrasé la línea blanca <b>${engine.syncMs} ms</b> para que vaya con lo que oyes.</div>
+      <div class="sub">Para que quede <b>exacto</b> con estos audífonos, calibra una vez (20 segundos). Se guarda solo para ellos: al quitarlos, vuelve la sincronía de la bocina.</div>
+      <button class="chip-btn primary" data-a="bt-cal" style="width:100%;justify-content:center;height:48px;margin-top:8px">Calibrar estos audífonos</button>
+      <button class="chip-btn" data-a="bt-later" style="width:100%;justify-content:center;height:44px;margin-top:8px">Después</button>
+    </div>`;
+    el.onclick = (e) => {
+      if (e.target.closest('[data-x],[data-a="bt-later"]')) return closeSheet();
+      if (e.target.closest('[data-a="bt-cal"]')) { closeSheet(); setTimeout(calibrateSync, 250); }
+    };
+  });
+}
 const pps = () => S.pps;
 const headerW = () => 60;
 /** Espacio a cada lado para que el inicio y el final de la canción puedan quedar bajo la línea blanca del centro. */
@@ -2650,7 +2709,7 @@ function calibrateSync() {
   let t0 = 0, taps = [], running = false, timer = 0;
   openSheet((el) => {
     el.innerHTML = sheetHead('Calibrar sincronía') + `<div class="sheet-body calib">
-      <div class="sub">Usa la bocina o audífonos con los que trabajas. Toca el círculo <b>justo cuando escuches</b> cada clic (sin adelantarte). Son ${N} clics.</div>
+      <div class="sub">${outRoute.key !== 'default' ? `Calibrando: <b>${esc(routeLabel())}</b>. ` : 'Usa la bocina o audífonos con los que trabajas. '} Toca el círculo <b>justo cuando escuches</b> cada clic (sin adelantarte). Son ${N} clics.</div>
       <button class="calib-pad" id="calib-pad" aria-label="Tocar al escuchar el clic"><b id="calib-n">Empezar</b><small id="calib-sub">toca para iniciar</small></button>
       <div class="sub" id="calib-res" style="text-align:center;min-height:40px"></div>
     </div>`;
@@ -2685,10 +2744,8 @@ function calibrateSync() {
       const measured = Math.round(med * 1000);
       const reported = Math.round(engine.reportedLatency() * 1000);
       const sync = clamp(Math.round((measured - reported) / 5) * 5, -400, 600);
-      S.settings.syncMs = engine.syncMs = sync;
-      S.settings.calibMs = measured;
-      saveSettings();
-      res.innerHTML = `Tu sonido tarda <b>${measured} ms</b> en llegar a tus oídos (el celular decía ${reported} ms).<br>Listo: la línea blanca ya va al tiempo de lo que escuchas ✅`;
+      setRouteSync(sync, measured);
+      res.innerHTML = `${outRoute.key !== 'default' ? `<b>${esc(routeLabel())}</b>: ` : ''}Tu sonido tarda <b>${measured} ms</b> en llegar a tus oídos (el celular decía ${reported} ms).<br>Listo: la línea blanca ya va al tiempo de lo que escuchas ✅`;
       tapFeedback();
     };
     pad.addEventListener('pointerdown', (e) => {
@@ -2716,6 +2773,7 @@ function projectSheet() {
       ${rangeField('Compensar retraso al grabar', 'lat', 0, 400, 5, S.settings.latencyMs, S.settings.latencyMs + ' ms')}
       <div class="sub" style="margin:-4px 0 10px">Si tu voz grabada queda atrasada respecto a la pista, súbelo poco a poco.</div>
       <button class="sheet-item" data-a="calib">${icon('ic-metro')}Calibrar sincronía con tus oídos<span class="hint">${S.settings.calibMs != null ? `medido: ${S.settings.calibMs} ms` : '20 segundos'}</span></button>
+      ${outRoute.key !== 'default' ? `<div class="sub" style="margin:4px 0 -2px">Sonando por: <b>${esc(routeLabel())}</b> (cada aparato guarda su propia sincronía)</div>` : ''}
       ${rangeField('Sincronía: línea blanca y sonido', 'sync', -400, 600, 5, S.settings.syncMs || 0, syncLabel(S.settings.syncMs || 0))}
       <div class="sub" style="margin:-4px 0 10px">Dale play y muévelo: si la línea pasa por la onda <b>antes</b> de que se escuche, súbelo (con audífonos Bluetooth casi siempre hace falta). Si se escucha antes, bájalo.${engine.ctx ? ` Tu celular dice que tarda <b>${Math.round(((engine.ctx.baseLatency || 0) + (engine.ctx.outputLatency || 0)) * 1000)} ms</b> en sonar (ya está compensado).` : ''}</div>
       <button class="sheet-item" data-a="master">${icon('ic-sparkle')}Masterizar (pulida final)<span class="hint">${p.mastering && p.mastering.enabled ? 'Encendido' : 'Apagado'}</span></button>
@@ -2726,7 +2784,7 @@ function projectSheet() {
       <div class="sub" style="text-align:center;padding:14px 0 4px">Arcadia v${VERSION}</div>
     </div>`;
     const sy = el.querySelector('[data-range="sync"]');
-    sy.addEventListener('input', () => { S.settings.syncMs = engine.syncMs = +sy.value; el.querySelector('[data-show="sync"]').textContent = syncLabel(+sy.value); saveSettings(); });
+    sy.addEventListener('input', () => { setRouteSync(+sy.value); el.querySelector('[data-show="sync"]').textContent = syncLabel(+sy.value); });
     const lat = el.querySelector('[data-range="lat"]');
     lat.addEventListener('input', () => { S.settings.latencyMs = +lat.value; el.querySelector('[data-show="lat"]').textContent = lat.value + ' ms'; saveSettings(); });
     el.onclick = async (e) => {
@@ -3388,6 +3446,7 @@ $('#app-version').textContent = 'v' + VERSION;
   if (native.isApp()) {
     document.body.classList.add('is-app');
     native.watchIncoming((hash) => { location.hash = hash; }); // llega una pista de Abraham CT Music
+    native.watchRoute(applyRoute); // bocina / cable / Bluetooth: cada uno con su sincronía
     setTimeout(() => checkAppUpdate(false), 2500);
     // Android casi nunca cierra la app: al regresar a ella (desde recientes o el ícono) también se revisa,
     // máximo una vez cada 10 minutos.

@@ -11,6 +11,11 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -71,6 +76,56 @@ public class ArcadiaNativePlugin extends Plugin {
             && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.POST_NOTIFICATIONS}, 71);
         }
+    }
+
+    // ================= Por dónde sale el sonido (bocina, cable o Bluetooth) =================
+    // Los audífonos Bluetooth atrasan el sonido 150–300 ms y la página no se entera sola:
+    // aquí se le avisa cada vez que conectas o desconectas algo, para usar la sincronía de ESE aparato.
+    private AudioDeviceCallback routeCb;
+
+    private JSObject currentRoute() {
+        JSObject o = new JSObject();
+        String type = "speaker", name = "Bocina del celular";
+        int rank = 0;
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType(), r = 0; String k = null;
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 /*BLE_HEADSET*/ || t == 27 /*BLE_SPEAKER*/
+                    || t == 30 /*BLE_BROADCAST*/ || t == 23 /*HEARING_AID*/) { r = 3; k = "bluetooth"; }
+                else if (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE) { r = 2; k = "usb"; }
+                else if (t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET) { r = 2; k = "wired"; }
+                if (k != null && r > rank) {
+                    rank = r; type = k;
+                    CharSequence pn = d.getProductName();
+                    name = pn != null && pn.length() > 0 ? pn.toString() : (k.equals("bluetooth") ? "Audífonos Bluetooth" : "Audífonos");
+                }
+            }
+            // Lo que Android sabe de su propio retraso (incluye el del Bluetooth en muchos celulares). Puede no existir.
+            try {
+                java.lang.reflect.Method m = AudioManager.class.getMethod("getOutputLatency", int.class);
+                Object v = m.invoke(am, AudioManager.STREAM_MUSIC);
+                if (v instanceof Integer && (Integer) v > 0) o.put("androidMs", (Integer) v);
+            } catch (Throwable ignored) {}
+        }
+        o.put("type", type);
+        o.put("name", name);
+        return o;
+    }
+
+    @PluginMethod
+    public void audioRoute(PluginCall call) {
+        if (routeCb == null) {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                routeCb = new AudioDeviceCallback() {
+                    @Override public void onAudioDevicesAdded(AudioDeviceInfo[] a) { notifyListeners("route", currentRoute()); }
+                    @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] a) { notifyListeners("route", currentRoute()); }
+                };
+                am.registerAudioDeviceCallback(routeCb, new Handler(Looper.getMainLooper()));
+            }
+        }
+        call.resolve(currentRoute());
     }
 
     // ================= Llegadas desde la web («Mandar a Arcadia») =================
