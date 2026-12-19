@@ -33,7 +33,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.50';
+const VERSION = '0.51';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -839,8 +839,8 @@ function updatePlayhead(follow = false, pos = engine.position) {
   if (txt !== lastTimeText) { $('#t-now').innerHTML = txt; lastTimeText = txt; }
   if (follow) {
     const x = pos * pps();
-    if (engine.playing) {
-      // Mientras suena, la canción se desliza con la tarjeta gráfica (transform), sin tocar el scroll:
+    if (engine.playing || engine.tail) {
+      // Mientras suena (y mientras termina de sonar lo que ya iba a la bocina), la canción se desliza con la tarjeta gráfica (transform), sin tocar el scroll:
       // es más fluido y funciona igual en todos los celulares. La línea blanca no se mueve nunca.
       // Se mide contra el scroll real en cada cuadro: si el celular movió el scroll por su cuenta
       // (un deslizón que seguía de largo), se compensa al instante y nada brinca.
@@ -862,7 +862,11 @@ function setFrac(f) {
 }
 /** Pasa lo que avanzó la canción al scroll real (al pausar, hacer zoom, etc.). */
 let scrollTarget = null, scrollGuardUntil = 0, userMoved = false;
+// Solo TU dedo (o la rueda del mouse) mueve la canción con el scroll. Los avisos de scroll que provoca
+// la propia app (al pausar, al acomodar la vista) llegan tarde en Android y antes movían la línea sola.
+let userScroll = false;
 function settleScroll(pos = engine.position) {
+  userScroll = false;
   playBase = null;
   setFrac(0);
   const x = pos * pps();
@@ -930,8 +934,13 @@ function startPlayback() {
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(tick);
 }
-function stopPlayback() {
-  const pos = engine.stop();
+function stopPlayback(grab = false) {
+  let pos = engine.stop();
+  if (grab) {
+    // Pusiste el dedo en las pistas: la línea se queda justo donde estaba, para que arrastres desde ahí.
+    pos = engine.tail ? engine.tail.from : pos;
+    engine.tail = null; engine.startPos = pos;
+  }
   $('#play-icon').setAttribute('href', '#ic-play');
   if (S.panel) panelPlayIcon();
   cancelAnimationFrame(raf);
@@ -1156,7 +1165,9 @@ let pinch = null;
     touching = true;
     userMoved = false;
     clearTimeout(resumeTimer);
-    if (engine.playing && !S.recording) { stopPlayback(); resumeAfter = true; }
+    if (engine.playing && !S.recording) { stopPlayback(true); resumeAfter = true; }
+    else if (engine.tail) { const p = engine.tailPosition() ?? engine.startPos; engine.tail = null; engine.startPos = p; settleScroll(p); updatePlayhead(); }
+    userScroll = true;
   };
   const release = () => { if (!touching) return; touching = false; if (resumeAfter) scheduleResume(); };
   tl.addEventListener('touchstart', press, { passive: true, capture: true });
@@ -1181,6 +1192,7 @@ let pinch = null;
     if (scrollTarget !== null && !userMoved && performance.now() < scrollGuardUntil) {
       if (Math.abs(tl.scrollLeft - scrollTarget) > 1) { tl.scrollLeft = scrollTarget; return; }
     }
+    if (!userScroll || engine.tail) return;
     engine.startPos = clamp(tl.scrollLeft / pps(), 0, timelineLength());
     updatePlayhead();
     if (resumeAfter && !touching) scheduleResume();
