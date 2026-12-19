@@ -5,6 +5,7 @@ with sync_playwright() as p:
     pg.goto('http://localhost:8765/index.html?debug'); pg.wait_for_timeout(1500)
     pg.locator('text=Demo').first.click(); pg.wait_for_timeout(1500)
     pg.evaluate("(()=>{const S=__arcadia.S();const t=S.project.tracks[2];S.sel={trackId:t.id,regionId:t.regions[0].id};__arcadia.engine.startPos=4;__arcadia.render();document.querySelector('#timeline').scrollLeft=4*S.pps})()"); pg.wait_for_timeout(400)
+    pg.click('#menu-pill'); pg.wait_for_timeout(300)
     rid=pg.evaluate("__arcadia.S().sel.regionId")
     def rects(): return pg.locator('#rmenu').bounding_box(), pg.locator(f'[data-region="{rid}"]').bounding_box()
     m0,r0=rects(); pg.screenshot(path='/tmp/n1.png')

@@ -795,3 +795,15 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .rp-shapes button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px 5px; border-radius: 12px; background: #1f1f27; color: #cfd0d6; font-size: 12.5px; }
 .rp-shapes button svg { width: 100%; height: 26px; }
 .rp-shapes button.on { background: #34d399; color: #000; font-weight: 600; }
+
+/* botoncito para abrir el menú flotante: chiquito, encima de la barra de abajo, sin ocupar espacio */
+.bottom { position: relative; }
+.menu-pill { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); z-index: 6;
+  display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px 0 10px; border-radius: 99px;
+  background: rgba(28,28,34,.92); color: #fff; font-size: 13.5px; font-weight: 500;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.14) inset, 0 4px 14px rgba(0,0,0,.45); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.menu-pill svg { transition: transform .2s ease; }
+.menu-pill.open svg { transform: rotate(180deg); }
+.menu-pill:active { transform: translateX(-50%) scale(.96); }
+.menu-pill.hidden { display: none; }
+.rmore button.dim { opacity: .45; }

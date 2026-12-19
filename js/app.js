@@ -34,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.55';
+const VERSION = '0.56';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1808,7 +1808,10 @@ function selectedIds() {
 function placeMenu() {
   const m = $('#rmenu');
   const ids = selectedIds();
-  const show = ids.length && !S.cut && !S.panel && !(drag && drag.moved) && !trim && !live.on && !!S.project;
+  const can = ids.length && !S.cut && !S.panel && !live.on && !!S.project;
+  if (!ids.length) S.menuOpen = false;               // al quitar la selección, el menú vuelve a esconderse
+  paintMenuPill(can);
+  const show = can && S.menuOpen && !(drag && drag.moved) && !trim && !fadeDrag;
   const el = show && document.querySelector(`[data-region="${S.sel.regionId || ids[0]}"]`);
   const wrap = $('#rmenu-wrap');
   if (!el || !wrap) { m.classList.add('hidden'); closeMore(); return; }
@@ -1832,6 +1835,19 @@ function placeMenu() {
   wrap.style.cssText = `left:${start}px;top:${top}px;width:${Math.max(mw, Rr - start)}px;--hw:${headerW()}px`;
   if (wasHidden) { m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop'); }
 }
+// El menú flotante ya no sale solo: al seleccionar una región aparece abajo un botoncito «Menú flotante».
+function paintMenuPill(can) {
+  const pill = $('#menu-pill'); if (!pill) return;
+  pill.classList.toggle('hidden', !can);
+  pill.classList.toggle('open', !!S.menuOpen);
+  pill.setAttribute('aria-expanded', S.menuOpen ? 'true' : 'false');
+  pill.querySelector('span').textContent = S.menuOpen ? 'Ocultar menú' : 'Menú flotante';
+}
+$('#menu-pill').addEventListener('click', () => {
+  S.menuOpen = !S.menuOpen;
+  if (!S.menuOpen) closeMore();
+  placeMenu(); tapFeedback();
+});
 let placeRaf = 0;
 function schedulePlaceMenu() { if (!placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; placeMenu(); }); }
 addEventListener('resize', schedulePlaceMenu);
@@ -1850,7 +1866,7 @@ function openMore() {
     <button data-more="entrecortado"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2"/></svg><span>Entrecortado</span><em>Tremolo + RV</em><i></i></button>
     ${single ? `<button data-more="fx">${icon('ic-sparkle', 'sm')}<span>Efectos de corte</span><i>›</i></button>
     <button data-more="name">${icon('ic-edit', 'sm')}<span>Nombre</span><i></i></button>` : ''}
-    ${ids.some((id) => findRegion(id)?.region.orig) ? `<button data-more="nofx"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><span>Quitar efectos</span><em>Original</em><i></i></button>` : ''}
+    <button data-more="nofx" class="${ids.some((id) => findRegion(id)?.region.orig) ? '' : 'dim'}"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><span>Quitar efectos</span><em>Original</em><i></i></button>
     ${ids.length > 1 ? `<button data-more="none">${icon('ic-close', 'sm')}<span>Quitar selección</span><i></i></button>` : ''}`;
   $('#rmore').classList.remove('hidden');
   placeMore();
@@ -2119,7 +2135,10 @@ function makeOrig(rs, t0, T0 = -Infinity, T1 = Infinity) {
 /** Quita TODOS los efectos de las regiones: vuelven a su audio original (con su ganancia y fades de antes). */
 function removeRegionEffects(ids) {
   const list = ids.map((id) => findRegion(id)).filter((f) => f && f.region.orig);
-  if (!list.length) return toast('Esta región no tiene efectos puestos');
+  if (!list.length) {
+    const old = ids.some((id) => / · /.test(findRegion(id)?.region.name || ''));
+    return toast(old ? 'Ese efecto se puso antes de la v0.55 y no guardó su original: usa ↶ o vuelve a poner el audio' : 'Este pedazo no tiene efectos puestos');
+  }
   if (engine.playing) stopPlayback();
   const newIds = [];
   commit(() => list.forEach(({ track, region: r }) => {
