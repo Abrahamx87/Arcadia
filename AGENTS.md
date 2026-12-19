@@ -69,7 +69,7 @@ en el celular que en la compu.
 
 ### Cómo se trabaja y se publica
 - Todo es HTML/CSS/JS sin frameworks: `index.html`, `css/app.css`, `js/*.js`, `sw.js` (funciona sin internet).
-- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.50`). Súbela en cada cambio y escribe el commit así:
+- **Versión:** constante `VERSION` en `js/app.js` (hoy `0.53`). Súbela en cada cambio y escribe el commit así:
   `v0.51: qué cambió, en palabras de Abraham`.
 - Cada push a `main` publica la web en GitHub Pages y arma el APK (`.github/workflows/apk.yml`), que la app detecta
   sola (Respaldo y app › Buscar actualización; también al regresar a la app). Los cambios solo en `.md` o `pruebas/`
@@ -117,7 +117,17 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
-- Al día con la v0.50 (Entrecortado y Univerb en los ⋮ del menú flotante, aplicados solo a la región con su cola).
+- Al día con la v0.53 (18 dic 2026):
+  - v0.51: al pausar, la línea se desliza hasta donde termina el sonido (antes brincaba ~0.4 s en el APK); solo el
+    dedo/rueda mueve la canción con el scroll (los scroll que provoca la app ya no cambian la posición).
+  - v0.52: sincronía propia por aparato (`S.settings.syncBy`: `speaker`, `wired`, `usb`, `bt:<nombre>`). El APK avisa
+    el cambio de salida (`ArcadiaNativePlugin.audioRoute` + evento `route`, `js/native.js › watchRoute`). Bluetooth
+    nuevo arranca con `getOutputLatency` oculto de Android (si existe) o 220 ms y ofrece calibrar.
+  - v0.53: calibración automática con el micrófono (`js/autocalib.js`): 8 chirridos, correlación, vuelta completa
+    menos lo que tarda el micrófono (`S.settings.micInMs`, se aprende calibrando con la bocina). Probado solo con
+    micrófono simulado en el navegador (detecta 250 ms extra con ±0 ms); **falta probar en el S25 Ultra con audífonos
+    Bluetooth reales** (riesgo: que Android pase los audífonos a "modo llamada" al abrir el micrófono).
+- Antes: v0.50 (Entrecortado y Univerb en los ⋮ del menú flotante, aplicados solo a la región con su cola).
 - Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
   chip del celular) como respaldo cuando se acaben los créditos de la web.
 - Ideas del README: recortar bordes de regiones, automatización.

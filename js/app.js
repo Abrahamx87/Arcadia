@@ -3,6 +3,7 @@ import { makeMp4, videoSupported } from './video.js';
 import { createPlayer } from './player.js';
 import { createMediaFocus } from './mediafocus.js';
 import * as native from './native.js';
+import { measureLoop } from './autocalib.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
@@ -33,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.52';
+const VERSION = '0.53';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -121,12 +122,14 @@ function bluetoothSheet() {
     el.innerHTML = sheetHead('Audífonos Bluetooth') + `<div class="sheet-body">
       <div class="sub" style="font-size:15px">Conectaste <b>${esc(outRoute.name)}</b> 🎧. El Bluetooth atrasa el sonido, así que ya atrasé la línea blanca <b>${engine.syncMs} ms</b> para que vaya con lo que oyes.</div>
       <div class="sub">Para que quede <b>exacto</b> con estos audífonos, calibra una vez (20 segundos). Se guarda solo para ellos: al quitarlos, vuelve la sincronía de la bocina.</div>
-      <button class="chip-btn primary" data-a="bt-cal" style="width:100%;justify-content:center;height:48px;margin-top:8px">Calibrar estos audífonos</button>
+      <button class="chip-btn primary" data-a="bt-auto" style="width:100%;justify-content:center;height:48px;margin-top:8px">🎙️ Calibrar automático (5 s)</button>
+      <button class="chip-btn" data-a="bt-cal" style="width:100%;justify-content:center;height:44px;margin-top:8px">Calibrar con toques</button>
       <button class="chip-btn" data-a="bt-later" style="width:100%;justify-content:center;height:44px;margin-top:8px">Después</button>
     </div>`;
     el.onclick = (e) => {
       if (e.target.closest('[data-x],[data-a="bt-later"]')) return closeSheet();
       if (e.target.closest('[data-a="bt-cal"]')) { closeSheet(); setTimeout(calibrateSync, 250); }
+      if (e.target.closest('[data-a="bt-auto"]')) { closeSheet(); setTimeout(autoCalibrate, 250); }
     };
   });
 }
@@ -2761,6 +2764,60 @@ function calibrateSync() {
     el.onclick = (e) => { if (e.target.closest('[data-x]')) { running = false; clearTimeout(timer); closeSheet(); } };
   });
 }
+/**
+ * Calibración AUTOMÁTICA: suenan unos chirridos y el micrófono del celular los escucha. Se mide la vuelta
+ * completa (salida + micrófono) y se le resta lo que tarda el micrófono, que se aprende con la bocina.
+ */
+function autoCalibrate() {
+  if (engine.playing) stopPlayback();
+  const ctx = engine.ensure();
+  const bt = outRoute.type === 'bluetooth', head = bt || outRoute.type === 'wired' || outRoute.type === 'usb';
+  let busy = false;
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Calibrar automático 🎙️') + `<div class="sheet-body calib">
+      <div class="sub">${outRoute.key !== 'default' ? `Calibrando: <b>${esc(routeLabel())}</b>.<br>` : ''}${head
+        ? 'Sube el volumen, ponte en un lugar callado y <b>pega un audífono al micrófono de abajo del celular</b>. Van a sonar 8 chirridos cortos y yo solito mido el retraso.'
+        : 'Sube el volumen y deja el celular quieto en un lugar callado. Van a sonar 8 chirridos cortos y yo solito mido el retraso.'}</div>
+      <button class="calib-pad" id="ac-go" aria-label="Empezar calibración automática"><b id="ac-n">Empezar</b><small id="ac-sub">toca para iniciar</small></button>
+      <div class="ac-bar"><i id="ac-bar"></i></div>
+      <div class="sub" id="ac-res" style="text-align:center;min-height:44px"></div>
+      <button class="chip-btn" data-a="ac-taps" style="width:100%;justify-content:center;height:44px">Mejor con toques</button>
+    </div>`;
+    const go = el.querySelector('#ac-go'), res = el.querySelector('#ac-res'), bar = el.querySelector('#ac-bar');
+    go.addEventListener('click', async () => {
+      if (busy) return; busy = true;
+      res.textContent = ''; el.querySelector('#ac-n').textContent = 'Escuchando…'; el.querySelector('#ac-sub').textContent = 'no hagas ruido';
+      try {
+        const m = await measureLoop(ctx, (f) => { bar.style.width = (f * 100).toFixed(0) + '%'; });
+        const reported = Math.round(engine.reportedLatency() * 1000);
+        const by = S.settings.syncBy || {};
+        let mic;
+        if (!head) {
+          // Con la bocina: lo que tarda en sonar lo sabe Android (más lo que hayas calibrado con toques),
+          // así que de aquí se aprende lo que tarda el micrófono, para usarlo después con los audífonos.
+          const spkSync = S.settings.syncMs || 0;
+          const guess = m.loopMs - (reported + spkSync);
+          if (guess >= 0 && guess < 150) { mic = S.settings.micInMs = Math.round(guess); saveSettings(); }
+          else mic = m.inMs ?? 15;
+        } else mic = S.settings.micInMs ?? m.inMs ?? 20;
+        const out = Math.max(0, m.loopMs - mic);
+        const sync = clamp(Math.round((out - reported) / 5) * 5, -400, 600);
+        setRouteSync(sync, Math.round(out));
+        res.innerHTML = `Tu sonido tarda <b>${Math.round(out)} ms</b> en llegar a tus oídos (el celular decía ${reported} ms).<br>Listo: la línea blanca ya va al tiempo ✅ <small style="opacity:.6">(${m.hits}/8 chirridos, ±${m.spread} ms)</small>`
+          + (head && S.settings.micInMs == null ? '<br><small style="opacity:.7">Tip: haz esta misma calibración una vez con la bocina (sin audífonos) y la de los audífonos sale aún más exacta.</small>' : '');
+        tapFeedback();
+      } catch (e) {
+        res.textContent = e.message || 'No se pudo medir. Inténtalo otra vez.';
+      }
+      busy = false; bar.style.width = '0%';
+      el.querySelector('#ac-n').textContent = 'Otra vez'; el.querySelector('#ac-sub').textContent = 'toca para repetir';
+    });
+    el.onclick = (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      if (e.target.closest('[data-a="ac-taps"]')) { closeSheet(); setTimeout(calibrateSync, 250); }
+    };
+  });
+}
 function syncLabel(v) { return v === 0 ? 'Automático' : (v > 0 ? `línea ${v} ms más lenta` : `línea ${-v} ms más rápida`); }
 function projectSheet() {
   openSheet((el) => {
@@ -2772,6 +2829,7 @@ function projectSheet() {
       <button class="sheet-item" data-a="snap">${icon('ic-tune')}Ajustar a la cuadrícula<span class="switch ${S.settings.snap ? 'on' : ''}" style="margin-left:auto"></span></button>
       ${rangeField('Compensar retraso al grabar', 'lat', 0, 400, 5, S.settings.latencyMs, S.settings.latencyMs + ' ms')}
       <div class="sub" style="margin:-4px 0 10px">Si tu voz grabada queda atrasada respecto a la pista, súbelo poco a poco.</div>
+      <button class="sheet-item" data-a="autocalib">${icon('ic-metro')}Calibrar automático 🎙️<span class="hint">5 segundos</span></button>
       <button class="sheet-item" data-a="calib">${icon('ic-metro')}Calibrar sincronía con tus oídos<span class="hint">${S.settings.calibMs != null ? `medido: ${S.settings.calibMs} ms` : '20 segundos'}</span></button>
       ${outRoute.key !== 'default' ? `<div class="sub" style="margin:4px 0 -2px">Sonando por: <b>${esc(routeLabel())}</b> (cada aparato guarda su propia sincronía)</div>` : ''}
       ${rangeField('Sincronía: línea blanca y sonido', 'sync', -400, 600, 5, S.settings.syncMs || 0, syncLabel(S.settings.syncMs || 0))}
@@ -2799,6 +2857,7 @@ function projectSheet() {
         refreshSheet();
       }
       if (a === 'calib') { closeSheet(); calibrateSync(); return; }
+      if (a === 'autocalib') { closeSheet(); autoCalibrate(); return; }
       if (a === 'metro') { S.settings.metronome = engine.metronome = !S.settings.metronome; saveSettings(); refreshSheet(); if (engine.playing) startPlayback(); }
       if (a === 'snap') { S.settings.snap = !S.settings.snap; saveSettings(); refreshSheet(); }
       if (a === 'export') { closeSheet(); exportSong(); }
