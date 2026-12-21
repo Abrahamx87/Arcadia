@@ -34,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.58';
+const VERSION = '0.59';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -46,6 +46,12 @@ const icon = (id, cls = '') => `<svg class="i ${cls}"><use href="#${id}"/></svg>
 const fmtTime = (sec) => { const s = Math.max(0, sec), m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`; };
 const fmtDate = (ms) => new Date(ms).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
 const volToDb = (v) => (v <= 0.0001 ? '-∞' : (20 * Math.log10(v)).toFixed(1));
+// Número corto para la bolita de volumen: 0, -3.5, +2.1, -∞
+const volShort = (v) => {
+  if (v <= 0.0001) return '-∞';
+  const db = Math.round(200 * Math.log10(v)) / 10;
+  return db > 0 ? '+' + db : String(db || 0);
+};
 const fmtPan = (p) => (Math.abs(p) < 0.02 ? 'C' : p < 0 ? `${Math.round(-p * 100)} I` : `${Math.round(p * 100)} D`);
 
 function loadSettings() {
@@ -305,6 +311,9 @@ function paintRanges(root = document) {
   root.querySelectorAll('input[type=range]').forEach((r) => {
     const p = ((r.value - r.min) / (r.max - r.min)) * 100;
     r.style.setProperty('--p', p + '%');
+    if (r.classList.contains('mc-vol')) {   // el número viaja con la bolita
+      r.parentElement.style.setProperty('--f', p / 100);
+    }
   });
 }
 document.addEventListener('input', (e) => { if (e.target.type === 'range') paintRanges(e.target.parentElement); });
@@ -2443,7 +2452,7 @@ function renderMixer() {
           <button class="mc-more" data-mmore="${t.id}" aria-label="Opciones de ${esc(t.name)}">${icon('ic-more')}</button>
         </div>
         <div class="mc-bottom">
-          <input type="range" class="mc-vol" data-mvol="${t.id}" min="0" max="1.5" step="0.01" value="${t.volume}" aria-label="Volumen de ${esc(t.name)}" style="--fill:${shade(t.color, 0.62)}">
+          <div class="mc-volw"><input type="range" class="mc-vol" data-mvol="${t.id}" min="0" max="1.5" step="0.001" value="${t.volume}" aria-label="Volumen de ${esc(t.name)}" style="--fill:${shade(t.color, 0.62)}"><span class="mc-db" aria-hidden="true">${volShort(t.volume)}</span></div>
           <div class="knob" data-knob="${t.id}" role="slider" aria-label="Paneo de ${esc(t.name)}" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="${t.pan}">
             ${knobSvg(t.pan)}<span class="kl">L</span><span class="kr">R</span>
           </div>
@@ -2505,7 +2514,7 @@ $('#open-mixer').addEventListener('click', () => toggleMixer());
     let b = input.parentElement.querySelector('.db-bubble');
     if (!b) { b = document.createElement('span'); b.className = 'db-bubble'; input.parentElement.appendChild(b); }
     const v = parseFloat(input.value), max = parseFloat(input.max) || 1.5;
-    const TH = 24; // tamaño de la bolita
+    const TH = 34; // tamaño de la bolita
     const x = input.offsetLeft + TH / 2 + (v / max) * (input.offsetWidth - TH);
     b.style.left = x + 'px';
     b.textContent = volToDb(v) + ' dB';
@@ -2518,6 +2527,7 @@ $('#open-mixer').addEventListener('click', () => toggleMixer());
     beginLive();
     findTrack(e.target.dataset.mvol).volume = parseFloat(e.target.value);
     paintRanges(e.target.parentElement);
+    e.target.parentElement.querySelector('.mc-db').textContent = volShort(parseFloat(e.target.value));
     bubble(e.target);
     liveChange();
   });

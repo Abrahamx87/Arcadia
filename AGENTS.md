@@ -117,7 +117,9 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
-- Al día con la v0.53 (18 dic 2026):
+- Al día con la v0.59 (21 dic 2026):
+  - v0.59: la bolita de volumen del mezclador muestra el número en dB (34 px; paso del control 0.001 para que la posición
+    respete valores como -6.8). Probado en Chromium (`pruebas/volumen_en_bolita.py`); falta verlo en el S25 Ultra.
   - v0.51: al pausar, la línea se desliza hasta donde termina el sonido (antes brincaba ~0.4 s en el APK); solo el
     dedo/rueda mueve la canción con el scroll (los scroll que provoca la app ya no cambian la posición).
   - v0.52: sincronía propia por aparato (`S.settings.syncBy`: `speaker`, `wired`, `usb`, `bt:<nombre>`). El APK avisa

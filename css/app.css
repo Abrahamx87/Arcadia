@@ -298,9 +298,13 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .mc-ms button.on { background: #fff; }
 .mc-more { flex: none; width: 26px; height: 30px; display: grid; place-items: center; color: #fff; }
 .mc-bottom { display: flex; align-items: center; gap: 14px; padding-left: 6px; }
-.mc-vol { flex: 1; }
+.mc-volw { position: relative; flex: 1; min-width: 0; }
+.mc-vol { display: block; }
+.mc-vol { height: 36px; }
+.mc-db { position: absolute; top: 50%; left: calc(17px + var(--f, .5) * (100% - 34px)); transform: translate(-50%, -50%);
+  color: #16161b; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; pointer-events: none; }
 .mc-vol::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(90deg, #fff var(--p, 50%), var(--fill, rgba(0,0,0,.25)) var(--p, 50%)); }
-.mc-vol::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -10.5px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.mc-vol::-webkit-slider-thumb { width: 34px; height: 34px; margin-top: -15.5px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .knob { position: relative; width: 48px; height: 48px; flex: none; touch-action: none; cursor: grab; }
 .knob-svg { width: 48px; height: 48px; display: block; }
 .knob .kl, .knob .kr { position: absolute; bottom: -6px; font-size: 11px; font-weight: 600; color: #fff; }
