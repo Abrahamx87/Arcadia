@@ -117,7 +117,12 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
-- Al día con la v0.59 (21 dic 2026):
+- Al día con la v0.60 (22 dic 2026):
+  - v0.60: un solo botón Copiar en el menú flotante; abre un recuadro (`openCopy`, reutiliza `#rmore` con `data-kind`):
+    «Poner justo abajo» (lo que hacía Duplicar) o «Copiar y elegir dónde». Con algo copiado, tocar una pista muestra
+    «Pegar» junto al dedo (`showPasteBub`) y pega en la línea blanca; tocar el espacio vacío de abajo = pista nueva
+    (`trackLike`: mismos efectos). Con varias regiones copia directo. Probado en Chromium táctil
+    (`pruebas/copiar_con_opciones.py`); falta verlo en el S25 Ultra.
   - v0.59: la bolita de volumen del mezclador muestra el número en dB (34 px; paso del control 0.001 para que la posición
     respete valores como -6.8). Probado en Chromium (`pruebas/volumen_en_bolita.py`); falta verlo en el S25 Ultra.
   - v0.51: al pausar, la línea se desliza hasta donde termina el sonido (antes brincaba ~0.4 s en el APK); solo el

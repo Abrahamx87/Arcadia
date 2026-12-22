@@ -8,7 +8,7 @@ with sync_playwright() as p:
     pg.evaluate("(()=>{const S=__arcadia.S();const t=S.project.tracks[1];const r=t.regions[0];t.regions.push({...r,id:'frag',start:30,offset:3,length:1.5,name:'Fragmento'});S.sel={trackId:t.id,regionId:'frag'};__arcadia.engine.startPos=30;__arcadia.render();document.querySelector('#timeline').scrollLeft=30*S.pps})()")
     print('menú:', pg.locator('#rmenu button').count(), 'botones')
     print('barra pegar antes de copiar visible:', pg.is_visible('#pastebar'))
-    pg.evaluate("(()=>{if(!__arcadia.S().menuOpen)document.querySelector('#menu-pill').click()})()"); pg.click('[data-act="copy"]'); pg.wait_for_timeout(300)
+    pg.evaluate("(()=>{if(!__arcadia.S().menuOpen)document.querySelector('#menu-pill').click()})()"); pg.click('[data-act="copy"]'); pg.click('[data-more="copyfree"]'); pg.wait_for_timeout(300)
     print('toast:', pg.locator('.toast').inner_text(), '| pegar visible:', pg.is_visible('#pastebar'), '|', pg.inner_text('#paste-what'))
     pg.screenshot(path='/tmp/c1.png')
     # mover la línea blanca a 12.25 s y pegar (misma pista)

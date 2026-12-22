@@ -34,7 +34,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.59';
+const VERSION = '0.60';
 const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1326,6 +1326,7 @@ $('#tracks').addEventListener('click', (e) => {
     const changed = S.sel.regionId || S.sel.trackId !== lane.dataset.lane || (S.multi && S.multi.length);
     S.sel = { trackId: lane.dataset.lane, regionId: null }; S.multi = [];
     if (changed) renderStudio();
+    if (S.clip && !S.recording && !S.cut && !S.panel && !live.on) showPasteBub(e.clientX, e.clientY, false);
   }
 });
 $('#ruler').addEventListener('click', (e) => seek((e.clientX - $('#ruler').getBoundingClientRect().left) / pps()));
@@ -1840,7 +1841,6 @@ function placeMenu() {
   if (!el || !wrap) { m.classList.add('hidden'); closeMore(); return; }
   const wasHidden = m.classList.contains('hidden');
   m.classList.remove('hidden');
-  m.querySelector('[data-act="dup"]').hidden = ids.length > 1;
   m.querySelector('.rm-count').textContent = ids.length > 1 ? String(ids.length) : '';
   // Caja del tamaño de la región (en coordenadas de las pistas); el menú va centrado y "pegado" a la
   // pantalla con position: sticky, así siempre se ve aunque la región sea larga.
@@ -1891,6 +1891,16 @@ function openMore() {
     <button data-more="name">${icon('ic-edit', 'sm')}<span>Nombre</span><i></i></button>` : ''}
     <button data-more="nofx" class="${ids.some((id) => findRegion(id)?.region.orig) ? '' : 'dim'}"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><span>Quitar efectos</span><em>Original</em><i></i></button>
     ${ids.length > 1 ? `<button data-more="none">${icon('ic-close', 'sm')}<span>Quitar selección</span><i></i></button>` : ''}`;
+  $('#rmore').dataset.kind = 'more';
+  $('#rmore').classList.remove('hidden');
+  placeMore();
+}
+/** Recuadro del botón Copiar: directo abajo, o copiar y pegar donde uno quiera. */
+function openCopy() {
+  $('#rmore').innerHTML = `
+    <button data-more="copydown"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 4h16v5H4zM12 12v8M8.5 16.5 12 20l3.5-3.5"/></svg><span>Poner justo abajo<small>En la pista de abajo, en el mismo tiempo</small></span></button>
+    <button data-more="copyfree">${icon('ic-clip', 'sm')}<span>Copiar y elegir dónde<small>Se pega delante de la línea blanca</small></span></button>`;
+  $('#rmore').dataset.kind = 'copy';
   $('#rmore').classList.remove('hidden');
   placeMore();
 }
@@ -1906,16 +1916,21 @@ function closeMore() { $('#rmore').classList.add('hidden'); }
 $('#rmenu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act, ids = selectedIds();
-  if (act === 'more') { $('#rmore').classList.contains('hidden') ? openMore() : closeMore(); return; }
+  const isOpen = (kind) => !$('#rmore').classList.contains('hidden') && $('#rmore').dataset.kind === kind;
+  if (act === 'more') { isOpen('more') ? closeMore() : openMore(); return; }
+  if (act === 'copy' && ids.length === 1) { isOpen('copy') ? closeMore() : openCopy(); return; }
   closeMore();
   if (ids.length > 1) return multiAction(act, ids);
-  ({ del: '#r-del', copy: '#r-copy', split: '#r-split', dup: '#r-dup' })[act] && $(({ del: '#r-del', copy: '#r-copy', split: '#r-split', dup: '#r-dup' })[act]).click();
+  const btn = { del: '#r-del', split: '#r-split' }[act];
+  if (btn) $(btn).click();
 });
 $('#rmore').addEventListener('click', (e) => {
   const b = e.target.closest('[data-more]'); if (!b) return;
   const k = b.dataset.more;
   closeMore();
-  if (k === 'gain') openPanel('gain');
+  if (k === 'copydown') $('#r-dup').click();
+  else if (k === 'copyfree') copyRegion();
+  else if (k === 'gain') openPanel('gain');
   else if (k === 'fade') openPanel('fade');
   else if (k === 'join') joinRegions(selectedIds());
   else if (k === 'entrecortado') applyRegionPreset('Entrecortado', selectedIds());
@@ -2189,16 +2204,43 @@ function clearRange(regions, T0, T1, keep) {
 function copyRegion() {
   const f = findRegion(S.sel.regionId); if (!f) return;
   S.clip = { region: clone(f.region), trackId: f.track.id };
+  S.menuOpen = false; placeMenu();
   renderPasteBar(); tapFeedback();
-  toast(`Copiado «${f.region.name}» · mueve la línea blanca y toca Pegar`);
+  toast('Copiado ✓ · mueve la canción y toca la pista donde lo quieres');
 }
+/** Pista nueva con el volumen, paneo y efectos de otra (para copias). */
+function trackLike(src) {
+  const p = S.project;
+  if (!src) return makeTrack(p, 'voice', 'Pegado');
+  return { ...makeTrack(p, src.type, `${src.name} · copia`), volume: src.volume, pan: src.pan,
+    effects: (src.effects || []).map((e) => ({ ...clone(e), id: uid() })), regions: [] };
+}
+// Como en BandLab: con algo copiado, tocas una pista (o el espacio vacío de abajo) y sale «Pegar» junto al dedo.
+let bubNew = false;
+function showPasteBub(x, y, isNew) {
+  const b = $('#paste-bub');
+  bubNew = isNew;
+  b.querySelector('span').textContent = isNew ? 'Pegar en pista nueva' : S.clip.many ? 'Pegar en sus pistas' : 'Pegar';
+  b.classList.remove('hidden');
+  b.style.left = clamp(x - b.offsetWidth / 2, 8, innerWidth - b.offsetWidth - 8) + 'px';
+  b.style.top = clamp(y - b.offsetHeight - 14, 8, innerHeight - b.offsetHeight - 8) + 'px';
+}
+function hidePasteBub() { $('#paste-bub').classList.add('hidden'); }
+$('#paste-bub').addEventListener('click', () => { hidePasteBub(); pasteRegion(bubNew); });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#paste-bub')) hidePasteBub(); }, true);
+$('#timeline').addEventListener('scroll', hidePasteBub, { passive: true });
+$('#timeline').addEventListener('click', (e) => {
+  if (!S.clip || S.clip.many || S.recording || S.cut || S.panel || live.on || S.mixerOpen) return;
+  if (e.target.closest('.track-row, #ruler, button, a, input, #menu-layer')) return;
+  showPasteBub(e.clientX, e.clientY, true);
+});
 /** Pista donde se pega: la que tengas seleccionada; si no, la pista de donde lo copiaste. */
 function pasteTarget() {
   const p = S.project; if (!p || !S.clip) return null;
   const sel = S.sel.regionId ? findRegion(S.sel.regionId)?.track : p.tracks.find((t) => t.id === S.sel.trackId);
   return sel || p.tracks.find((t) => t.id === S.clip.trackId) || p.tracks[0] || null;
 }
-function pasteRegion() {
+function pasteRegion(inNew = false) {
   const p = S.project; if (!p || !S.clip) return;
   if (S.recording) return;
   if (S.clip.many) {
@@ -2220,11 +2262,11 @@ function pasteRegion() {
     toast(`${made.length} regiones pegadas · ↶ para deshacer`);
     return;
   }
-  let target = pasteTarget(); let created = false;
+  let target = inNew ? null : pasteTarget();
   const at = Math.max(0, engine.playing ? engine.visualPosition() : engine.position);
   const copy = { ...clone(S.clip.region), id: uid(), start: at };
   commit(() => {
-    if (!target) { target = makeTrack(p, 'voice', 'Pegado'); p.tracks.push(target); created = true; }
+    if (!target) { target = trackLike(findTrack(S.clip.trackId)); p.tracks.push(target); }
     target.regions = [...clearRange(target.regions, at, at + copy.length), copy];
   });
   S.sel = { trackId: target.id, regionId: copy.id };
@@ -2232,7 +2274,7 @@ function pasteRegion() {
   toast(`Pegado en «${target.name}» · ↶ para deshacer`);
 }
 $('#r-copy').addEventListener('click', copyRegion);
-$('#paste-go').addEventListener('click', pasteRegion);
+$('#paste-go').addEventListener('click', () => pasteRegion());
 $('#paste-x').addEventListener('click', () => { S.clip = null; renderPasteBar(); });
 
 $('#r-dup').addEventListener('click', () => {
@@ -2248,8 +2290,7 @@ $('#r-dup').addEventListener('click', () => {
   let created = false;
   commit(() => {
     if (!below) {
-      below = { ...makeTrack(p, src.type, `${src.name} · copia`), volume: src.volume, pan: src.pan,
-        effects: (src.effects || []).map((e) => ({ ...clone(e), id: uid() })), regions: [] };
+      below = trackLike(src);
       p.tracks.push(below); created = true;
     }
     below.regions = [...clearRange(below.regions, T0, T1), copy];

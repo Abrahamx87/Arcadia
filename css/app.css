@@ -811,3 +811,13 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .menu-pill:active { transform: translateX(-50%) scale(.96); }
 .menu-pill.hidden { display: none; }
 .rmore button.dim { opacity: .45; }
+
+/* ===== v0.60 · Copiar: recuadro con dos opciones y botón «Pegar» junto al dedo ===== */
+.rmore small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--text-2); }
+.rmore[data-kind="copy"] button { min-height: 58px; }
+.paste-bub { position: fixed; z-index: 32; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 13px; border-radius: 99px;
+  background: rgba(30,30,38,.95); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.14) inset, 0 6px 18px rgba(0,0,0,.5); animation: rmpop .14s ease-out; }
+.paste-bub:active { background: #34d399; color: #000; }
+.paste-bub.hidden { display: none; }
+@media (prefers-reduced-motion: reduce) { .paste-bub { animation: none; } }

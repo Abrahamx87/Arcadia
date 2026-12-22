@@ -10,7 +10,7 @@
 <title>Arcadia</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/app.css?v=0.59">
+<link rel="stylesheet" href="css/app.css?v=0.60">
 </head>
 <body>
 
@@ -111,12 +111,12 @@
 <input type="file" id="file-input" accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.opus,.mp4,.mov,.m4v,.webm,.mkv,.3gp" multiple hidden>
 <div id="rmenu" class="rmenu hidden" role="toolbar" aria-label="Opciones de la región">
   <button data-act="del" aria-label="Borrar"><svg class="i"><use href="#ic-delete"/></svg></button>
-  <button data-act="copy" aria-label="Copiar"><svg class="i"><use href="#ic-clip"/></svg></button>
+  <button data-act="copy" aria-label="Copiar" aria-haspopup="menu"><svg class="i"><use href="#ic-copy"/></svg></button>
   <button data-act="split" aria-label="Dividir en la línea blanca"><svg class="i"><use href="#ic-cut"/></svg></button>
-  <button data-act="dup" aria-label="Duplicar abajo"><svg class="i"><use href="#ic-copy"/></svg></button>
   <button data-act="more" class="rm-more" aria-label="Más opciones"><svg class="i"><use href="#ic-more"/></svg><b class="rm-count"></b></button>
 </div>
 <div id="rmore" class="rmore hidden" role="menu"></div>
+<button id="paste-bub" class="paste-bub hidden"><svg class="i sm"><use href="#ic-clip"/></svg><span>Pegar</span></button>
 <div id="overlay"></div>
 
 <!-- ================= Íconos (Material Symbols) ================= -->
@@ -171,6 +171,6 @@
   </defs>
 </svg>
 
-<script type="module" src="js/app.js?v=0.59"></script>
+<script type="module" src="js/app.js?v=0.60"></script>
 </body>
 </html>
