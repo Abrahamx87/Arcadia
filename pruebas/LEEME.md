@@ -1,10 +1,31 @@
 # Pruebas de Arcadia
 
-Se corren con un servidor local (`python3 -m http.server 8765` en esta carpeta) y Playwright.
-Abren Arcadia con `?debug` para poder medir el audio por dentro.
+```
+pip install -r pruebas/requisitos.txt      # una vez; también se necesita Google Chrome
+python3 pruebas/correr.py                  # todas
+python3 pruebas/correr.py copiar_pegar     # una
+python3 pruebas/correr.py --rapida         # segundos, sin navegador
+```
+
+`correr.py` levanta su propio servidor y crea los audios de ejemplo. Abre Arcadia con `?debug` para medir el audio por dentro.
+Cada cosa revisada sale como `OK` o `FALLA`; con una sola falla, la prueba termina en rojo. `PENDIENTE` es un error conocido
+que todavía no se arregla. Si una prueba falla se intenta una segunda vez, y si pasa se avisa.
 
 | Archivo | Qué revisa |
 |---|---|
-| `auditoria_efectos_corte.py` | Cada efecto de corte (reversa, reverb al revés, bajo el agua, trabado, frenón): todo lo de fuera del pedacito queda IGUAL y en su lugar, deshacer regresa exacto, regiones sin huecos ni encimadas, se puede seguir recortando, y al recargar suena igual. Necesita `/tmp/voz48.wav` (cualquier audio de 48 kHz de 20 s). |
-| `auditoria_efectos_pista.py` | Que ningún efecto de pista atrase el audio (el compresor se compensa) y que el delay caiga a tiempo con el BPM. Necesita `/tmp/click48.wav` (un clic en el segundo 1). |
-| `robot_al_azar.py [semilla]` | Cientos de acciones al azar (tocar, dividir, duplicar, borrar, recortar, efectos, deshacer, play, zoom, mezclador, biblioteca, reproductor) buscando errores o estados rotos. |
+| `revision_rapida.py` | Código sin errores de escritura, versión y caché juntas, archivos para funcionar sin internet, nada de llaves ni audios |
+| `frenos.py` | Los frenos de Claude Code: qué bloquean, qué preguntan y qué dejan pasar |
+| `auditoria_efectos_corte.py` | Efectos de corte: lo de fuera del pedacito queda igual, deshacer regresa exacto y al recargar suena igual |
+| `uniones_sin_huecos.py` | Al dividir, los pedazos quedan pegados sin perder ni una muestra |
+| `auditoria_efectos_pista.py` | Ningún efecto atrasa el audio y el delay cae a tiempo con el BPM |
+| `fades_y_quitar_efectos.py` | Curvas de fade exactas y «Quitar efectos» regresa el original |
+| `copiar_con_opciones.py`, `copiar_pegar.py` | Copiar, pegar en la línea blanca, pista nueva y deshacer |
+| `menu_con_scroll.py`, `menu_ganancia_fade.py` | Menú flotante, ganancia, fades, selección múltiple y unir |
+| `volumen_en_bolita.py` | El número de volumen va dentro de la bolita |
+| `pausa_sin_brinco.py` | La línea blanca no brinca al pausar |
+| `linea_con_reloj_trabado.py`, `linea_trabada_casos.py` | La línea avanza aunque Android falle |
+| `bluetooth_sincronia.py`, `calibrar_automatico.py`, `calibrar_sincronia.py` | Sincronía por aparato y calibración (con audífonos simulados) |
+| `zoom_en_vivo.py` | El zoom con dos dedos no se congela (la velocidad solo se informa) |
+| `robot_al_azar.py [semilla]` | Unas 250 acciones al azar buscando errores |
+
+Para una prueba nueva, copia una corta (`copiar_pegar.py`) y usa `revisar` y `terminar` de `_comun.py`.
