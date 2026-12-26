@@ -138,9 +138,9 @@ en el celular que en la compu.
   línea» en ⋮ › Proyecto), la calibración con audífonos Bluetooth reales (v0.53 y v0.54), arrastrar los fades con el dedo
   (v0.55), y lo de la v0.59 y v0.60.
 - **Error conocido (26 dic 2026):** al dividir o poner un efecto de corte, a veces se pierde una muestra de audio en la
-  unión (9 de 120 uniones medidas) y puede sonar como un clic. Causa: en `js/engine.js`, la duración que recibe
-  `src.start(...)` no pasa por `exactTime`, como sí pasan el inicio y el punto de entrada (`play` y `renderMix`). Lo vigila
-  `pruebas/uniones_sin_huecos.py`, marcado como `pendiente`.
+  unión (9 de 120 uniones medidas) y puede sonar como un clic. Lo vigila `pruebas/uniones_sin_huecos.py`, como `pendiente`.
+  Sospecha: el redondeo de inicio y duración en los `src.start(...)` de `js/engine.js` (`play` y `renderMix`). Ya se probó y
+  **no basta**: pasar la duración por `exactTime` (baja a 6 de 120) ni sumarle 1/4 o 1/2 muestra (se enciman las 120).
 - Historia de las versiones v0.50 a v0.58, con el porqué de cada arreglo: `docs/HISTORIAL.md`. Búscala con `grep` antes de tocar
   sincronía, fades o la línea blanca; no hace falta leerla entera.
 - Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
