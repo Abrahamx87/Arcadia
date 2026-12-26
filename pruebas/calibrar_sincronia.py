@@ -1,9 +1,10 @@
 from playwright.sync_api import sync_playwright
+from _comun import URL, cerca, revisar, terminar
 import sys
 with sync_playwright() as p:
     b=p.chromium.launch(channel='chrome',args=['--autoplay-policy=no-user-gesture-required']); pg=b.new_page(viewport={'width':412,'height':900})
     errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
-    pg.goto('http://localhost:8765/index.html?debug'); pg.wait_for_timeout(1500)
+    pg.goto(URL+'?debug'); pg.wait_for_timeout(1500)
     pg.locator('text=Demo').first.click(); pg.wait_for_timeout(1500)
     pg.click('#menu'); pg.wait_for_timeout(400)
     print('botón:', pg.locator('[data-a="calib"]').inner_text().replace('\n',' | '))
@@ -16,5 +17,6 @@ with sync_playwright() as p:
             while(ctx.currentTime<target) await new Promise(r=>setTimeout(r,2)); fire();}
           await new Promise(r=>setTimeout(r,700));
           return [document.querySelector('#calib-res').innerText, __arcadia.S().settings.syncMs, Math.round(__arcadia.engine.reportedLatency()*1000)]}""", lat)
-        print(f'retraso real simulado {lat} ms →', r)
-    print('errores', errs); b.close()
+        revisar(f'con {lat} ms de retraso, la línea se corrige bien', cerca(r[1]+r[2],lat,20), f'ajuste {r[1]} + reportado {r[2]} ms')
+    b.close()
+terminar(errs)

@@ -6,7 +6,7 @@ name: App de Android
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'pruebas/**']
+    paths-ignore: ['**.md', 'pruebas/**', '.claude/**', '.github/**', '.gitignore']
   workflow_dispatch:
 
 permissions:

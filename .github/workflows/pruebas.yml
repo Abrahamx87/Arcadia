@@ -1,0 +1,46 @@
+# Revisa cada propuesta (PR) antes de que llegue a tu celular. No publica nada y no usa secretos.
+# Usa el Google Chrome que ya trae la máquina de GitHub, así no depende de lo que Playwright sepa descargar.
+name: Pruebas
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: Pruebas de Arcadia
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Preparar
+        run: |
+          pip install --quiet -r pruebas/requisitos.txt
+          google-chrome --version
+      - name: Frenos
+        run: python3 pruebas/correr.py frenos
+      - name: Todas las pruebas
+        env:
+          ARCADIA_CAPTURAS: ${{ runner.temp }}/capturas
+        run: python3 pruebas/correr.py
+      - name: Capturas, si algo falló
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas
+          path: ${{ runner.temp }}/capturas/*.png
+          if-no-files-found: ignore
