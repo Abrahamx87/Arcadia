@@ -325,7 +325,7 @@ export class Engine {
         g.gain.value = r.gain ?? 1;
         scheduleFades(g.gain, r, when, skip, r.gain ?? 1);
         src.connect(g).connect(chain.input);
-        src.start(exactTime(when, ctx.sampleRate), exactTime(offset, buf.sampleRate), Math.min(dur, buf.duration - offset));
+        playPiece(src, when, offset, dur, ctx.sampleRate);
         this.sources.push(src);
         (this.regionGains ||= new Map()).set(r.id, [...(this.regionGains.get(r.id) || []), g]);
       });
@@ -502,7 +502,7 @@ export class Engine {
         const lat = trackLatency(t);
         const skip = Math.max(0, lat - r.start);   // compensación del compresor (ver play)
         scheduleFades(g.gain, r, r.start - lat + skip, skip, r.gain ?? 1);
-        src.start(exactTime(r.start - lat + skip, rate), exactTime(r.offset + skip, buf.sampleRate), Math.min(r.length - skip, buf.duration - r.offset - skip));
+        playPiece(src, r.start - lat + skip, r.offset + skip, r.length - skip, rate);
       });
     });
     return ctx.startRendering();
@@ -627,6 +627,12 @@ export function trackLatency(track) {
 }
 
 export function exactTime(t, rate) { const x = t * rate, r = Math.round(x); return Math.abs(x - r) < 1e-6 ? r / rate : t; }
+/** Suena un pedazo de audio. Se le dice a qué HORA termina, no cuánto dura: así el final de un pedazo y el inicio
+ *  del siguiente son el mismo instante. Con la duración, el redondeo a veces encimaba una muestra y tronaba la unión. */
+export function playPiece(src, when, offset, dur, rate) {
+  src.start(exactTime(when, rate), exactTime(offset, src.buffer.sampleRate));
+  src.stop(exactTime(when + dur, rate));
+}
 
 export function encodeWavFloat(buf) {
   const ch = buf.numberOfChannels, rate = buf.sampleRate, len = buf.length;
