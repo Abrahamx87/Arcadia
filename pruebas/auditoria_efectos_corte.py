@@ -3,10 +3,8 @@ from playwright.sync_api import sync_playwright
 from _comun import URL, abrir_menu, revisar, terminar, voz_ejemplo
 # El audio se queda en el navegador (son millones de números): aquí solo llega el resultado de comparar.
 JS_RENDER = """async(k)=>{const A=window.__arcadia;const b=await A.engine.renderMix(A.S().project,48000);(window.__audio||={})[k]=b.getChannelData(0).slice();return k}"""
-# La muestra exacta de la unión en el segundo 10 la vigila uniones_sin_huecos.py (la mezcla sale 12 ms después).
-UNION=10.012
-JS_COMPARAR = """([x,y,T0,T1,margen,union])=>{const X=__audio[x],Y=__audio[y],n=Math.min(X.length,Y.length);let fuera=0,dentro=0,en=null;
-  for(let i=0;i<n;i++){if(Math.abs(i-union*48000)<1.5)continue;const t=i/48000,d=Math.abs(X[i]-Y[i]);
+JS_COMPARAR = """([x,y,T0,T1,margen])=>{const X=__audio[x],Y=__audio[y],n=Math.min(X.length,Y.length);let fuera=0,dentro=0,en=null;
+  for(let i=0;i<n;i++){const t=i/48000,d=Math.abs(X[i]-Y[i]);
     if(t<T0-margen||t>T1+margen){if(!(d<=fuera)){fuera=d;en=+t.toFixed(3)}}else if(t>=T0&&t<=T1&&!(d<=dentro))dentro=d}
   return [fuera,dentro,X.length,Y.length,en]}"""
 # Para comparar antes y después de recargar la página, el audio se guarda en el almacén temporal del navegador.
@@ -14,7 +12,7 @@ JS_GUARDAR = """async(k)=>{const c=await caches.open('prueba');await c.put('/_pr
 JS_TRAER = """async(k)=>{const r=await(await caches.open('prueba')).match('/_prueba_audio');(window.__audio||={})[k]=new Float32Array(await r.arrayBuffer());await caches.delete('prueba')}"""
 LOC=[]
 def diff_report(x,y,T0,T1,margin=0.012):
-    fuera,dentro,lx,ly,en=pg.evaluate(JS_COMPARAR,[x,y,T0,T1,margin,UNION]); LOC.append(en); return fuera,dentro,lx,ly
+    fuera,dentro,lx,ly,en=pg.evaluate(JS_COMPARAR,[x,y,T0,T1,margin]); LOC.append(en); return fuera,dentro,lx,ly
 with sync_playwright() as p:
     b=p.chromium.launch(channel='chrome'); pg=b.new_page(viewport={'width':412,'height':900},device_scale_factor=2)
     errs=[]; pg.on('pageerror',lambda e: errs.append(str(e))); pg.on('console',lambda m: m.type=='error' and errs.append(m.text))

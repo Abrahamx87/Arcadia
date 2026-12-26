@@ -126,7 +126,11 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
-- Al día con la v0.60 (22 dic 2026):
+- Al día con la v0.61 (26 dic 2026):
+  - v0.61: las uniones entre pedazos ya no truenan. Al dividir o poner un efecto de corte, a veces el pedazo de antes se pasaba
+    una muestra y se encimaba con el siguiente (9 de 120 uniones al exportar). Ahora cada pedazo recibe la hora en que termina,
+    no su duración (`playPiece` en `js/engine.js`; lo usan `play` y `renderMix`). No regreses a pasar la duración en
+    `src.start`. Probado en Chrome (`pruebas/uniones_sin_huecos.py`); falta oírlo en el S25 Ultra.
   - v0.60: un solo botón Copiar en el menú flotante; abre un recuadro (`openCopy`, reutiliza `#rmore` con `data-kind`):
     «Poner justo abajo» (lo que hacía Duplicar) o «Copiar y elegir dónde». Con algo copiado, tocar una pista muestra
     «Pegar» junto al dedo (`showPasteBub`) y pega en la línea blanca; tocar el espacio vacío de abajo = pista nueva
@@ -137,10 +141,6 @@ en el celular que en la compu.
 - Falta confirmar en el S25 Ultra: la línea blanca trabada (v0.58; si pasa otra vez, pedir captura de «Diagnóstico de la
   línea» en ⋮ › Proyecto), la calibración con audífonos Bluetooth reales (v0.53 y v0.54), arrastrar los fades con el dedo
   (v0.55), y lo de la v0.59 y v0.60.
-- **Error conocido (26 dic 2026):** al dividir o poner un efecto de corte, a veces se pierde una muestra de audio en la
-  unión (9 de 120 uniones medidas) y puede sonar como un clic. Lo vigila `pruebas/uniones_sin_huecos.py`, como `pendiente`.
-  Sospecha: el redondeo de inicio y duración en los `src.start(...)` de `js/engine.js` (`play` y `renderMix`). Ya se probó y
-  **no basta**: pasar la duración por `exactTime` (baja a 6 de 120) ni sumarle 1/4 o 1/2 muestra (se enciman las 120).
 - Historia de las versiones v0.50 a v0.58, con el porqué de cada arreglo: `docs/HISTORIAL.md`. Búscala con `grep` antes de tocar
   sincronía, fades o la línea blanca; no hace falta leerla entera.
 - Pendiente acordado para más adelante: **aislador de voces dentro de Arcadia que funcione sin internet** (con el
