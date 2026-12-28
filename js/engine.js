@@ -38,7 +38,7 @@ export class Engine {
       this.ms = this.buildMaster(this.ctx);
       this.workletPromise = loadWorklet(this.ctx).then((ok) => {
         // Las pistas que ya tenían Shimmer se vuelven a armar, ahora con el cambio de tono.
-        if (ok) this.chains.forEach((c) => { c.sig = ''; });
+        if (ok) { this.chains.forEach((c) => { c.sig = ''; }); setMastering(this.ms.mastering, this.masterCfg, this.ctx); }
         return ok;
       });
       this.master = this.ms.master;
@@ -66,7 +66,8 @@ export class Engine {
     input.connect(master);
     const mastering = buildMastering(ctx, master, comp);   // la pulida final va antes del limitador
     comp.connect(half).connect(clip).connect(ctx.destination);
-    return { ctx, input, master, mastering, reverbs: new Map() };
+    const key = ctx.createGain();              // aquí se juntan las pistas que «Espacio para la voz» escucha
+    return { ctx, input, master, mastering, key, reverbs: new Map() };
   }
 
   /** Reverb compartida por tipo: una sola para todas las pistas (mucho más ligera que una por pista). */
@@ -94,7 +95,7 @@ export class Engine {
   async ready() { this.ensure(); try { await this.workletPromise; } catch (e) {} }
 
   /** Cambia la masterización en vivo (mientras suena se escucha el cambio). */
-  setMastering(cfg) { if (this.ms) setMastering(this.ms.mastering, cfg, this.ctx); }
+  setMastering(cfg) { this.masterCfg = cfg; if (this.ms) setMastering(this.ms.mastering, cfg, this.ctx); }
 
   // ---------- Carga de audio ----------
   async getBuffer(audioId) {
@@ -181,19 +182,23 @@ export class Engine {
     chain.input.disconnect();
     chain.fx.forEach((f) => {
       try { f.node.output.disconnect(); } catch (e) {}
+      if (f.node.off) f.node.off();
       if (f.node.send) { try { chain.pan.disconnect(f.node.send); f.node.send.disconnect(); } catch (e) {} }
     });
     chain.fx = [];
     let last = chain.input;
     (track.effects || []).forEach((e) => {
       if (!e.enabled || !EFFECTS[e.type]) return;
-      const node = e.type === 'reverb' ? this.reverbSend(chain) : EFFECTS[e.type].build(ctx);
+      const node = e.type === 'reverb' ? this.reverbSend(chain) : EFFECTS[e.type].build(ctx, { key: chain.ms.key });
       node.set({ ...e.params, bpm: this.bpm });
       last.connect(node.input);
       last = node.output;
       chain.fx.push({ id: e.id, node });
     });
     last.connect(chain.vol);
+    // Las pistas con «Espacio para la voz» escuchan a todas las que no lo tienen (nunca a sí mismas: haría un círculo).
+    const heard = !(track.effects || []).some((e) => e.enabled && e.type === 'espacio');
+    if (heard !== !!chain.heard) { heard ? chain.pan.connect(chain.ms.key) : chain.pan.disconnect(chain.ms.key); chain.heard = heard; }
     chain.sig = effectSignature(track);
   }
 
@@ -574,10 +579,11 @@ function effectSignature(track) {
   return (track.effects || []).filter((e) => e.enabled).map((e) => e.id + e.type).join('|');
 }
 
+const STUDIO_URL = new URL('./studio-worklet.js', import.meta.url);
 const WORKLET_URL = new URL('./pitch-worklet.js', import.meta.url);
 async function loadWorklet(ctx) {
   if (!ctx.audioWorklet) return false;
-  try { await ctx.audioWorklet.addModule(WORKLET_URL); ctx._pitchReady = true; return true; }
+  try { await Promise.all([ctx.audioWorklet.addModule(WORKLET_URL), ctx.audioWorklet.addModule(STUDIO_URL)]); ctx._pitchReady = ctx._studioReady = true; return true; }
   catch (e) { console.warn('Shimmer sin cambio de tono:', e); return false; }
 }
 

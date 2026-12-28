@@ -16,6 +16,7 @@ que todavía no se arregla. Si una prueba falla se intenta una segunda vez, y si
 | `revision_rapida.py` | Código sin errores de escritura, versión y caché juntas, archivos para funcionar sin internet, nada de llaves ni audios |
 | `frenos.py` | Los frenos de Claude Code: qué bloquean, qué preguntan y qué dejan pasar |
 | `auditoria_efectos_corte.py` | Efectos de corte: lo de fuera del pedacito queda igual, deshacer regresa exacto y al recargar suena igual |
+| `herramientas_estudio.py` | Eses, espacio para la voz, doblador, eco de lado a lado y limitador: cuánto cambian y qué dejan igual |
 | `uniones_sin_huecos.py` | Al dividir, los pedazos quedan pegados sin perder ni una muestra |
 | `auditoria_efectos_pista.py` | Ningún efecto atrasa el audio y el delay cae a tiempo con el BPM |
 | `fades_y_quitar_efectos.py` | Curvas de fade exactas y «Quitar efectos» regresa el original |
