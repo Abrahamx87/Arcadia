@@ -32,22 +32,35 @@ export async function makeBackup(projects, store, { cover = 'cover:', defaultCov
 }
 
 /** Lee un respaldo y guarda lo que trae. Si un proyecto ya existe, se queda la versión más nueva.
+ *  Con `own` (tus proyectos), uno que trae `enlace` ACTUALIZA al que ya tiene ese enlace en vez de entrar aparte; si tú ya lo habías
+ *  movido, tu versión se queda como copia.
  *  Con `fresh` (una función que da identificadores) todo entra como nuevo y no toca nada de lo que ya hay. */
-export async function restoreBackup(file, store, existing, { fresh = null, titles = [] } = {}) {
+export async function restoreBackup(file, store, existing, { fresh = null, titles = [], own = [] } = {}) {
   const magic = new TextDecoder().decode(await file.slice(0, 8).arrayBuffer());
   if (magic !== MAGIC) throw new Error('Ese archivo no es un respaldo de Arcadia');
   const n = new DataView(await file.slice(8, 12).arrayBuffer()).getUint32(0, true);
   const index = JSON.parse(new TextDecoder().decode(await file.slice(12, 12 + n).arrayBuffer()));
-  const base = 12 + n;
+  const base = 12 + n, kept = [], replaced = [];
   if (fresh) {
     if (!(index.projects || []).length) throw new Error('El archivo no trae proyectos');
     const ids = new Map((index.audio || []).map((a) => [a.id, fresh()]));
     for (const a of index.audio || []) a.id = ids.get(a.id);
     for (const p of index.projects) {
-      p.id = fresh();
+      const old = p.enlace && own.find((x) => x.enlace === p.enlace && !x.deletedAt);
       p.updatedAt = Date.now();
-      const title = p.title;
-      for (let k = 2; titles.includes(p.title); k++) p.title = `${title} (${k})`;
+      if (p.enlace) p.enlazadoAt = p.updatedAt;       // para saber después si tú lo moviste
+      if (old) {
+        if ((old.updatedAt || 0) > (old.enlazadoAt || 0)) {
+          let name = `${old.title} (mi versión)`;
+          for (let k = 2; titles.includes(name); k++) name = `${old.title} (mi versión ${k})`;
+          kept.push({ ...JSON.parse(JSON.stringify(old)), id: fresh(), title: name, enlace: undefined, enlazadoAt: undefined });
+        }
+        p.id = old.id; p.title = old.title; p.createdAt = old.createdAt; replaced.push(old.id);
+      } else {
+        p.id = fresh();
+        const title = p.title;
+        for (let k = 2; titles.includes(p.title); k++) p.title = `${title} (${k})`;
+      }
       for (const t of p.tracks || []) for (const r of t.regions || []) {
         if (ids.has(r.audioId)) r.audioId = ids.get(r.audioId);
         else if (!String(r.audioId).startsWith('demo:')) throw new Error('Al proyecto le falta un audio');
@@ -59,6 +72,7 @@ export async function restoreBackup(file, store, existing, { fresh = null, title
     // Se copia a la memoria del navegador antes de guardar: así no depende de que el archivo siga existiendo.
     await store.saveAudio(a.id, new Blob([await part.arrayBuffer()], { type: a.type }), a.name);
   }
+  for (const p of kept) await store.saveProject(p);      // primero se pone a salvo lo tuyo
   const have = new Map(existing.map((p) => [p.id, p]));
   let added = 0, updated = 0;
   for (const p of index.projects || []) {
@@ -67,5 +81,5 @@ export async function restoreBackup(file, store, existing, { fresh = null, title
     await store.saveProject(p);
     old ? updated++ : added++;
   }
-  return { added, updated, audios: (index.audio || []).length, ids: (index.projects || []).map((p) => p.id) };
+  return { added, updated, audios: (index.audio || []).length, ids: (index.projects || []).map((p) => p.id), kept: kept.map((p) => p.id), replaced };
 }

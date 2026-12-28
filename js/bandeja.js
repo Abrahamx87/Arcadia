@@ -46,7 +46,7 @@ export async function download(item, onProgress = () => {}) {
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
-/** Siempre entra como proyecto nuevo: nunca pisa uno que ya tengas, aunque sea el mismo mandado dos veces. */
-export const importNew = (file, store, uid, titles) => restoreBackup(file, store, [], { fresh: uid, titles });
+/** Entra como proyecto nuevo, salvo que traiga `enlace`: entonces actualiza ese mismo proyecto (y si lo habías movido, guarda tu versión). */
+export const importNew = (file, store, uid, projects) => restoreBackup(file, store, [], { fresh: uid, titles: projects.map((p) => p.title), own: projects });
 /** Ya quedó guardado aquí (o no lo quieres): Quimera retira su copia. La conversión sigue en su Biblioteca. */
 export const done = (id) => call(`/api/bandeja/${id}/recibido`, { method: 'POST' });

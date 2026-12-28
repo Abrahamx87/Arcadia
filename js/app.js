@@ -11,6 +11,7 @@ import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades, FADE_SHAPES } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams, tremoloHz, REVERB_TYPES } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
+import { TRANSITIONS, makeTransition } from './transiciones.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
 
 // =====================================================================
@@ -35,7 +36,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.62';
+const VERSION = '0.63';
 const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2874,6 +2875,37 @@ async function runAutoMix(el, tracks, roles) {
   toast(`¡Listo! ${plan.length} pistas acomodadas 🎛️ (puedes deshacer)`);
 }
 
+// ---------- Transiciones: subidas, golpes y bajadas para los cambios de parte ----------
+function transitionSheet() {
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Agregar transición') + `<div class="sheet-body">
+      <p class="sub" style="margin:0 0 8px;line-height:1.5">Pon la línea blanca donde entra la parte nueva. Va en su propia pista, al tempo de la canción (${S.project.bpm} BPM).</p>
+      ${Object.entries(TRANSITIONS).map(([k, v]) => `<button class="sheet-item" data-tr="${k}">${icon('ic-wave')}${v.label}<span class="hint">${v.hint}</span></button>`).join('')}
+    </div>`;
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const kind = e.target.closest('[data-tr]')?.dataset.tr;
+      if (!kind) return;
+      closeSheet();
+      try { await addTransition(kind, engine.position); toast(`${TRANSITIONS[kind].label} lista ✨`); }
+      catch (err) { console.error(err); toast('No se pudo agregar la transición'); }
+    };
+  });
+}
+async function addTransition(kind, at) {
+  const sr = 48000, chans = makeTransition(kind, S.project.bpm, sr), len = chans[0].length / sr;
+  const buf = new AudioBuffer({ length: chans[0].length, numberOfChannels: 2, sampleRate: sr });
+  chans.forEach((d, c) => buf.copyToChannel(d, c));
+  const id = uid(), name = TRANSITIONS[kind].label, cut = TRANSITIONS[kind].ends ? Math.max(0, len - at) : 0;
+  engine.registerBuffer(id, buf);
+  await store.saveAudio(id, encodeWavFloat(buf), name);
+  commit((p) => {
+    let t = p.tracks.find((x) => x.name === 'Transiciones');
+    if (!t) { t = makeTrack(p, 'OTHER', 'Transiciones'); t.volume = 0.5; p.tracks.push(t); }
+    t.regions.push({ id: uid(), name, audioId: id, start: TRANSITIONS[kind].ends ? at - len + cut : at, offset: cut, length: len - cut });
+  });
+}
+
 // ---------- Masterizar (la pulida final de toda la canción) ----------
 function paintMasterBtn() { $('#tb-master').classList.toggle('on', !!(S.project && S.project.mastering && S.project.mastering.enabled)); }
 function masterSheet() {
@@ -3088,6 +3120,7 @@ function projectSheet() {
       <button class="sheet-item" data-a="master">${icon('ic-sparkle')}Masterizar (pulida final)<span class="hint">${p.mastering && p.mastering.enabled ? 'Encendido' : 'Apagado'}</span></button>
       <button class="sheet-item" data-a="automix">${icon('ic-sparkle')}Mezcla automática</button>
       <button class="sheet-item" data-a="level">${icon('ic-sparkle')}Nivelar volumen de las pistas</button>
+      <button class="sheet-item" data-a="trans">${icon('ic-wave')}Agregar transición<span class="hint">subida, golpe…</span></button>
       <button class="sheet-item" data-a="export">${icon('ic-download')}Exportar canción (WAV)</button>
       <button class="sheet-item" data-a="sync">${icon('ic-cloud-up')}Sincronizar con Quimera<span class="hint">Pronto</span></button>
       <div class="sub" style="text-align:center;padding:14px 0 4px">Arcadia v${VERSION}</div>
@@ -3114,6 +3147,7 @@ function projectSheet() {
       if (a === 'snap') { S.settings.snap = !S.settings.snap; saveSettings(); refreshSheet(); }
       if (a === 'export') { closeSheet(); exportSong(); }
       if (a === 'level') levelSheet();
+      if (a === 'trans') transitionSheet();
       if (a === 'master') masterSheet();
       if (a === 'automix') autoMixSheet();
       if (a === 'sync') toast(SOON.sync);
@@ -3618,14 +3652,15 @@ async function addFromInbox(item, row) {
   row.classList.add('busy-item'); bar.classList.remove('hidden');
   row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
   add.textContent = 'Bajando…';
-  let id;
+  let id, updated = false, kept = false;
   try {
     const file = await inbox.download(item, (f) => { bar.firstElementChild.style.transform = `scaleX(${f})`; bar.setAttribute('aria-valuenow', Math.round(f * 100)); add.textContent = `${Math.round(f * 100)} %`; });
     add.textContent = 'Guardando…';
-    id = (await inbox.importNew(file, store, uid, S.projects.map((p) => p.title))).ids[0];
-    const loaded = (await store.loadProjects()).find((p) => p.id === id);
+    const res = await inbox.importNew(file, store, uid, S.projects);
+    id = res.ids[0]; updated = res.replaced.length > 0; kept = res.kept.length > 0;
+    const all = await store.loadProjects(), loaded = all.find((p) => p.id === id);
     if (!loaded) throw new Error('No quedó guardado');
-    S.projects.unshift(loaded);
+    S.projects = [loaded, ...all.filter((p) => res.kept.includes(p.id)), ...S.projects.filter((p) => p.id !== id)];
   } catch (err) {
     console.error(err);
     box.adding = false;
@@ -3640,7 +3675,7 @@ async function addFromInbox(item, row) {
   box.adding = false;
   box.items = box.items.filter((p) => p !== item);
   renderInboxBanner(); renderLibrary();
-  toast(`«${item.title}» ya está en Arcadia ✨`);
+  toast(kept ? `«${item.title}» actualizado. Lo que habías movido quedó como «(mi versión)»` : updated ? `«${item.title}» actualizado ✨` : `«${item.title}» ya está en Arcadia ✨`);
   if ($('#overlay .inbox-body')) { closeSheet(); if (!S.project && !box.items.length) location.hash = 'p-' + id; }
 }
 $('#inbox').addEventListener('click', openInbox);

@@ -98,6 +98,8 @@ en el celular que en la compu.
 | `js/cutfx.js` | Efectos de corte "en su lugar" (reverse, frenón, trabado, bajo el agua…) |
 | `js/master.js` | Masterización (5 estilos) |
 | `js/wordfx.js` | Pedir efectos con palabras |
+| `js/studio-worklet.js` | De-esser, espacio para la voz y limitador (muestra por muestra) |
+| `js/transiciones.js` | Subidas, golpes y bajadas hechas en la app |
 | `js/pitch-worklet.js` | Cambio de tono para el Shimmer (eco angelical) |
 | `js/store.js` / `js/backup.js` | Guardado local (IndexedDB) y respaldo |
 | `js/native.js` / `js/mediafocus.js` / `js/player.js` | Puente con la app Android, foco de audio, reproductor |
@@ -126,6 +128,23 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.63 (27 dic 2026), rama `estudio/productor`: **herramientas de estudio**. Nacieron de producir una canción completa
+  con el motor de Arcadia: lo que hizo falta se agregó a la app.
+  - Efectos nuevos: «Suavizar eses», «Espacio para la voz» (va en el instrumental y escucha a las pistas que no lo tienen, por
+    `ms.key` en `js/engine.js`), «Doblador» y «Eco de lado a lado». Preset «Voz de estudio». Masters «Estudio · Reggaetón» y
+    «Estudio · Corrido», con limitador propio y `mastering.trim` (dB extra). Procesadores en `js/studio-worklet.js`.
+  - `js/transiciones.js`: subida, plato al revés, golpe y bajada (⋮ › Agregar transición), al tempo y en su propia pista. El eco de lado a
+    lado tiene «Se aparta al cantar». El limitador busca picos entre muestras.
+  - **Mismo proyecto, actualizado:** un `.arcadia` cuyo proyecto trae `enlace` reemplaza al que ya tiene ese enlace. Si Abraham lo movió, su
+    versión se guarda como «(mi versión)». Así una IA corrige la canción y el cambio cae en SU proyecto (`restoreBackup` con `own`).
+  - **Al producir una canción:** usa las voces y coros que ya trae el proyecto; no inventes coros. Las voces crudas pueden no coincidir con la
+    interpretación final: compáralas con el máster antes de usarlas. Una transición llamativa, máximo una o dos veces.
+  - **Al producir, además:** primero lista TODAS las pistas del proyecto original (también coros). Lo que se agrega tiene que oírse:
+    mide cada pista contra voz + música, no basta con que esté puesta. Compara volumen, contraste y color con el máster original.
+  - Los proyectos sin estos efectos usan el mismo camino de siempre. Un efecto que abre una voz en mono debe entrar por `toStereo`:
+    sin eso la pista sube 3 dB sola.
+  - Probado en Chrome (`pruebas/herramientas_estudio.py`) y abriendo un proyecto de 12 pistas en tamaño de celular. Falta el S25 Ultra
+    (que no se trabe con muchas pistas) y el oído de Abraham.
 - Al día con la v0.62 (27 dic 2026):
   - v0.62: **bandeja de Quimera** (`js/bandeja.js`). El letrero de la Biblioteca trae los proyectos completos que Abraham arma en
     Quimera («Mandar proyecto a Arcadia»). Se conecta una vez con el link `#recibir={u,bandeja,id}`; el permiso queda en

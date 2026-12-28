@@ -8,6 +8,9 @@ export const MASTER_PRESETS = {
   brillante: { label: 'Brillante', desc: 'Más claro y con aire, ideal para voces', low: 0, mid: -1, high: 3, air: 4, thr: -18, ratio: 2.5, attack: 0.02, gain: 4 },
   calido:    { label: 'Cálido', desc: 'Más cuerpo y suave en los agudos', low: 3, mid: -0.5, high: -1, air: 0, thr: -20, ratio: 2, attack: 0.03, gain: 3.5 },
   suave:     { label: 'Suave / Acústico', desc: 'Natural, casi sin tocar', low: 1, mid: 0, high: 1, air: 1, thr: -14, ratio: 1.8, attack: 0.03, gain: 2 },
+  // Los dos de estudio usan el limitador nuevo: suben el volumen final sin aplastar ni dejar picos arriba de −1 dB.
+  reggaeton: { label: 'Estudio · Reggaetón', desc: 'Fuerte y con golpe, sin picos', low: 0.8, mid: -0.5, high: 0.8, air: 1, thr: -14, ratio: 1.6, attack: 0.03, gain: 3, limit: true },
+  corrido:   { label: 'Estudio · Corrido', desc: 'Fuerte, claro y con bajo firme', low: 0.5, mid: 0, high: 1, air: 1, thr: -14, ratio: 1.5, attack: 0.03, gain: 2.5, limit: true },
 };
 
 export function defaultMastering() {
@@ -23,7 +26,7 @@ export function buildMastering(ctx, from, to) {
   const comp = ctx.createDynamicsCompressor(); comp.knee.value = 8; comp.release.value = 0.25;
   const gain = ctx.createGain();
   from.connect(low).connect(mid).connect(high).connect(air).connect(comp).connect(gain).connect(to);
-  const m = { low, mid, high, air, comp, gain };
+  const m = { low, mid, high, air, comp, gain, to, limiter: null };
   setMastering(m, defaultMastering(), ctx);
   return m;
 }
@@ -43,5 +46,15 @@ export function setMastering(m, cfg, ctx) {
   set(m.comp.threshold, p.thr * k);
   set(m.comp.ratio, 1 + (p.ratio - 1) * k);
   m.comp.attack.value = p.attack;
-  set(m.gain.gain, Math.pow(10, (p.gain * k) / 20));
+  set(m.gain.gain, Math.pow(10, (p.gain * k + (on ? cfg.trim || 0 : 0)) / 20));
+  // Limitador de estudio: solo entra con los estilos que lo piden; los demás suenan igual que siempre.
+  const limit = !!(on && p.limit && ctx._studioReady);
+  if (limit !== !!m.limiter) {
+    m.gain.disconnect();
+    if (limit) {
+      m.limiter = new AudioWorkletNode(ctx, 'limitador', { outputChannelCount: [2] });
+      m.gain.connect(m.limiter).connect(m.to);
+    } else { m.limiter.disconnect(); m.limiter = null; m.gain.connect(m.to); }
+  }
+  if (m.to.threshold) { m.to.threshold.value = limit ? 0 : -6; m.to.ratio.value = limit ? 1 : 10; m.to.knee.value = limit ? 0 : 4; }
 }

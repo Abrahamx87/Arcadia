@@ -214,6 +214,82 @@ function cleanup(ctx) {
   return { input: f, output: f, set(p) { f.frequency.value = p.freq; } };
 }
 
+// ---------- Herramientas de estudio (js/studio-worklet.js) ----------
+/** De mono a estéreo SIN cambiar el volumen: el paneo de la pista baja 3 dB lo que llega en mono y deja igual lo estéreo.
+ *  Un efecto que abre una voz en mono tiene que bajar esos 3 dB antes, o la pista sube sola al ponerlo. */
+const toStereo = (ctx) => ctx.createStereoPanner();
+
+/** Efecto con procesador propio. Si el celular todavía no lo carga, el sonido pasa tal cual (se arma otra vez al cargar). */
+function studio(name) {
+  return (ctx, env = {}) => {
+    if (!ctx._studioReady) { const same = ctx.createGain(); return { input: same, output: same, set() {} }; }
+    if (name === 'eses') {                                             // mono entra, mono sale
+      const node = new AudioWorkletNode(ctx, name);
+      return { input: node, output: node, set(p) { for (const [k, param] of node.parameters) if (p[k] != null) param.value = p[k]; } };
+    }
+    const input = toStereo(ctx);
+    const node = new AudioWorkletNode(ctx, name, { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2] });
+    input.connect(node);
+    if (env.key) env.key.connect(node, 0, 1);    // escucha a las demás pistas
+    return {
+      input, output: node,
+      off() { if (env.key) { try { env.key.disconnect(node); } catch (e) {} } },
+      set(p) { for (const [k, param] of node.parameters) if (p[k] != null) param.value = p[k]; },
+    };
+  };
+}
+
+// ---------- Doblador: dos copias apenas desafinadas, una a cada lado ----------
+function doubler(ctx) {
+  const input = toStereo(ctx), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 220;   // los graves se quedan al centro
+  const merge = ctx.createChannelMerger(2), depths = [];
+  input.connect(dry).connect(output);
+  input.connect(hp);
+  [[0.013, 0.43, 0], [0.021, 0.57, 1]].forEach(([time, hz, side]) => {
+    const mono = ctx.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit';
+    const d = ctx.createDelay(0.1); d.delayTime.value = time;
+    const lfo = ctx.createOscillator(), amt = ctx.createGain(); lfo.frequency.value = hz;
+    lfo.connect(amt).connect(d.delayTime); lfo.start();
+    hp.connect(mono).connect(d).connect(merge, 0, side);
+    depths.push([amt, hz]);
+  });
+  merge.connect(wet).connect(output);
+  return { input, output, set(p) {
+    dry.gain.value = p.dry === 'no' ? 0 : 1; wet.gain.value = p.mix / 100;
+    // cuánto se mueve el retraso para desafinar justo esos cents
+    depths.forEach(([amt, hz]) => { amt.gain.value = (Math.pow(2, p.detune / 1200) - 1) / (2 * Math.PI * hz); });
+  } };
+}
+
+// ---------- Eco de lado a lado, a tiempo con la canción ----------
+const ECHO_BEATS = { '1/2': 2, '1/4': 1, '1/8d': 0.75, '1/8': 0.5, '1/16': 0.25 };
+function pingpong(ctx) {
+  const input = toStereo(ctx), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
+  const mono = ctx.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit';
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  const a = ctx.createDelay(3), b = ctx.createDelay(3), fb = ctx.createGain(), merge = ctx.createChannelMerger(2);
+  input.connect(dry).connect(output);
+  input.connect(mono).connect(hp).connect(lp).connect(a);
+  a.connect(b); b.connect(fb).connect(a);
+  a.connect(merge, 0, 0); b.connect(merge, 0, 1);
+  // El eco se aparta mientras cantan y se asoma en los huecos: así se nota sin ensuciar la letra.
+  const duck = ctx.createGain(), curve = (f) => Float32Array.from({ length: 1025 }, (_, i) => f(i / 512 - 1));
+  const abs = ctx.createWaveShaper(); abs.curve = curve((x) => Math.min(1, Math.abs(x) * 9));
+  const slow = ctx.createBiquadFilter(); slow.type = 'lowpass'; slow.frequency.value = 5; slow.Q.value = 0.5;
+  const less = ctx.createGain(); less.gain.value = 0;
+  mono.connect(abs).connect(slow).connect(less).connect(duck.gain);
+  merge.connect(duck).connect(wet).connect(output);
+  return { input, output, set(p) {
+    less.gain.value = -(p.duck || 0) / 100;
+    const t = Math.min(3, ECHO_BEATS[p.sync] * 60 / (p.bpm || 95));
+    a.delayTime.value = b.delayTime.value = t;
+    fb.gain.value = p.feedback / 100; wet.gain.value = p.mix / 100;
+    dry.gain.value = p.dry === 'no' ? 0 : 1; lp.frequency.value = p.tone;
+  } };
+}
+
 export const EFFECTS = {
   reverb: {
     label: 'Univerb', sub: 'Reverb', build: reverb,
@@ -281,6 +357,40 @@ export const EFFECTS = {
       { key: 'depth', label: 'Depth', min: 0, max: 100, step: 0.5, unit: '%', def: 100 },
     ],
   },
+  eses: {
+    label: 'Suavizar eses', sub: 'De-esser', build: studio('eses'),
+    params: [
+      { key: 'amount', label: 'Cuánto baja', min: 0, max: 18, step: 0.5, unit: 'dB', def: 6 },
+      { key: 'freq', label: 'Desde', min: 3000, max: 10000, step: 100, unit: 'Hz', def: 6000 },
+    ],
+  },
+  espacio: {
+    label: 'Espacio para la voz', sub: 'Ponlo en el instrumental', build: studio('espacio'),
+    params: [
+      { key: 'depth', label: 'Medios que ceden', min: 0, max: 12, step: 0.5, unit: 'dB', def: 4 },
+      { key: 'freq', label: 'Centro', min: 500, max: 5000, step: 50, unit: 'Hz', def: 2000 },
+      { key: 'all', label: 'Volumen que cede', min: 0, max: 6, step: 0.5, unit: 'dB', def: 1 },
+    ],
+  },
+  doubler: {
+    label: 'Doblador', sub: 'Voz ancha a los lados', build: doubler,
+    params: [
+      { key: 'mix', label: 'Copias', min: 0, max: 100, step: 1, unit: '%', def: 40 },
+      { key: 'detune', label: 'Desafinado', min: 0, max: 25, step: 0.5, unit: 'cents', def: 9 },
+      { key: 'dry', label: 'Voz original', options: { si: 'Se oye', no: 'Solo las copias' }, def: 'si' },
+    ],
+  },
+  pingpong: {
+    label: 'Eco de lado a lado', sub: 'Ping-pong delay', build: pingpong,
+    params: [
+      { key: 'sync', label: 'A tiempo con el beat', options: { '1/4': '1/4 (cada tiempo)', '1/8d': '1/8 con puntillo', '1/8': '1/8 (medio tiempo)', '1/16': '1/16', '1/2': '1/2 (dos tiempos)' }, def: '1/4' },
+      { key: 'feedback', label: 'Repeticiones', min: 0, max: 85, step: 1, unit: '%', def: 35 },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, unit: '%', def: 30 },
+      { key: 'duck', label: 'Se aparta al cantar', min: 0, max: 100, step: 1, unit: '%', def: 60 },
+      { key: 'tone', label: 'Brillo del eco', min: 1000, max: 12000, step: 100, unit: 'Hz', def: 4000 },
+      { key: 'dry', label: 'Voz original', options: { si: 'Se oye', no: 'Solo el eco' }, def: 'si' },
+    ],
+  },
   cleanup: {
     label: 'Limpiador', sub: 'Quita graves sucios', build: cleanup,
     params: [{ key: 'freq', label: 'Corte', min: 20, max: 400, step: 5, unit: 'Hz', def: 90 }],
@@ -308,6 +418,14 @@ export const PRESETS = [
     { type: 'exciter', params: { tune: 5000, harmonics: 15, threshold: 0, mix: -12 } },
     { type: 'delay', params: { time: 310, feedback: 25, mix: 15 } },
     { type: 'reverb', params: { mix: 20, type: 'plate' } },
+  ] },
+  { name: 'Voz de estudio', effects: [
+    { type: 'cleanup', params: { freq: 95 } },
+    { type: 'eses', params: { amount: 7, freq: 6000 } },
+    { type: 'compressor', params: { threshold: -26, ratio: 3, attack: 8, release: 140, makeup: 2 } },
+    { type: 'exciter', params: { tune: 6000, harmonics: 8, threshold: 0, mix: -14 } },
+    { type: 'doubler', params: { mix: 18, detune: 8, dry: 'si' } },
+    { type: 'reverb', params: { mix: 12, type: 'plate' } },
   ] },
   { name: 'Sala grande', effects: [{ type: 'reverb', params: { mix: 45, type: 'hall' } }] },
   // El "ENTRE CORTADO" de BandLab de Abraham: ST Tremolo → Exciter → Univerb (Women's Institute 35 %)
