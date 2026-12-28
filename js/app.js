@@ -5,6 +5,7 @@ import { createMediaFocus } from './mediafocus.js';
 import * as native from './native.js';
 import { measureLoop } from './autocalib.js';
 import { makeBackup, restoreBackup } from './backup.js';
+import * as inbox from './bandeja.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades, FADE_SHAPES } from './engine.js';
@@ -34,8 +35,8 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.61';
-const SOON = { sync: 'La sincronización con Abraham IA Music llega pronto ☁️' };
+const VERSION = '0.62';
+const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -3088,7 +3089,7 @@ function projectSheet() {
       <button class="sheet-item" data-a="automix">${icon('ic-sparkle')}Mezcla automática</button>
       <button class="sheet-item" data-a="level">${icon('ic-sparkle')}Nivelar volumen de las pistas</button>
       <button class="sheet-item" data-a="export">${icon('ic-download')}Exportar canción (WAV)</button>
-      <button class="sheet-item" data-a="sync">${icon('ic-cloud-up')}Sincronizar con Abraham IA Music<span class="hint">Pronto</span></button>
+      <button class="sheet-item" data-a="sync">${icon('ic-cloud-up')}Sincronizar con Quimera<span class="hint">Pronto</span></button>
       <div class="sub" style="text-align:center;padding:14px 0 4px">Arcadia v${VERSION}</div>
     </div>`;
     const sy = el.querySelector('[data-range="sync"]');
@@ -3417,7 +3418,7 @@ async function openProject(p) {
 // Recibir pistas desde Abraham CT Music ("Mandar a Arcadia")
 // =====================================================================
 // Solo se aceptan pistas que vengan de tu página (nadie más puede mandarte archivos por este link).
-const TRUSTED_SOURCES = ['https://uknowmjau--amia-web.us-east.modal.run'];
+const TRUSTED_SOURCES = [inbox.QUIMERA];
 let incoming = null;
 function takeIncoming() {
   const m = location.hash.match(/^#recibir=(.+)$/);
@@ -3428,6 +3429,7 @@ function takeIncoming() {
     const d = JSON.parse(decodeURIComponent(m[1]));
     const u = new URL(d.u);
     if (!TRUSTED_SOURCES.includes(u.origin)) throw new Error('origen no permitido');
+    if (d.bandeja) { inbox.link(String(d.bandeja)); incoming = { inbox: true }; return true; }
     incoming = { url: u.href, name: String(d.n || 'Pista').replace(/\.[a-z0-9]{2,4}$/i, '').slice(0, 80), from: String(d.de || 'Abraham CT Music').slice(0, 40) };
   } catch (err) {
     console.warn('Link de envío inválido', err);
@@ -3536,10 +3538,118 @@ async function deliver(item, project) {
   }
 }
 
+// =====================================================================
+// Bandeja de Quimera: proyectos completos que llegan solos
+// =====================================================================
+const box = { items: [], state: '', at: 0, adding: false };   // state: '' | 'busy' | 'offline' | 'expired'
+const boxSeen = () => { try { return JSON.parse(localStorage.getItem('arcadia.quimera.vistos') || '[]'); } catch (e) { return []; } };
+const boxKey = (p) => `${p.id}@${p.at}`;
+function markSeen() { try { localStorage.setItem('arcadia.quimera.vistos', JSON.stringify(box.items.map(boxKey).slice(0, 50))); } catch (e) {} }
+const fmtMB = (b) => `${Math.max(1, Math.round(b / 1048576))} MB`;
+
+function renderInboxBanner() {
+  const el = $('#inbox'), n = box.items.length;
+  el.classList.toggle('has-new', n > 0);
+  const [t, s] = !inbox.linked() ? ['Quimera', 'Conéctala para que tus proyectos lleguen solos']
+    : box.state === 'expired' ? ['Quimera', 'Hay que volver a conectarla']
+      : n ? [n === 1 ? 'Proyecto nuevo' : `${n} proyectos nuevos`, n === 1 ? box.items[0].title : 'Tócalos para agregarlos']
+        : box.state === 'busy' ? ['Quimera', 'Revisando tu bandeja…']
+          : box.state === 'offline' ? ['Quimera', 'Sin conexión. Toca para reintentar']
+            : ['Quimera', box.at ? 'Conectada. No hay proyectos nuevos' : 'Conectada. Toca para revisar'];
+  el.querySelector('b').textContent = t;
+  el.querySelector('span').textContent = s;
+}
+
+/** Pregunta por proyectos nuevos. Sola, máximo cada 30 minutos: cada consulta despierta el servidor de Quimera y gasta un poquito. */
+async function checkInbox(force) {
+  if (!inbox.linked() || box.state === 'busy' || box.adding || (!force && Date.now() - box.at < 30 * 60 * 1000)) return;
+  box.state = 'busy'; renderInboxBanner();
+  try { box.items = await inbox.list(); box.state = ''; box.at = Date.now(); }
+  catch (err) { console.warn('Bandeja', err); box.state = err.status === 401 ? 'expired' : 'offline'; if (box.state === 'expired') box.items = []; }
+  renderInboxBanner();
+}
+/** Al abrir o regresar: avisa una sola vez por proyecto y solo si estás en la Biblioteca, nunca encima de lo que editas. */
+async function autoInbox() {
+  await checkInbox(false);
+  const seen = boxSeen();
+  if (box.items.some((p) => !seen.includes(boxKey(p))) && !S.project && !engine.playing && !player.playing && !$('#overlay .scrim:not(.closing)')) inboxSheet();
+}
+async function openInbox() {
+  inboxSheet();
+  if (inbox.linked()) { await checkInbox(true); if ($('#overlay .inbox-body')) inboxSheet(); }
+}
+
+function inboxSheet() {
+  markSeen();
+  openSheet((el) => {
+    const on = inbox.linked() && box.state !== 'expired';
+    el.innerHTML = sheetHead(box.items.length ? 'Proyectos nuevos' : 'Quimera') + `<div class="sheet-body inbox-body">
+      ${!on ? `<div class="sub inbox-note">${box.state === 'expired' ? 'El permiso ya no sirve. Vuelve a conectar Arcadia desde Quimera.' : 'Conecta Arcadia una sola vez y los proyectos que armes en Quimera aparecerán aquí.'}</div>
+        <ol class="inbox-steps"><li>Abre Quimera y toca tu saldo, arriba.</li><li>Baja hasta «Arcadia» y toca <b>Conectar Arcadia</b>.</li></ol>
+        <a class="btn primary inbox-main" href="${inbox.QUIMERA}/" target="_blank" rel="noopener">Abrir Quimera</a>`
+    : box.items.length ? box.items.map((p) => `<div class="inbox-item" data-id="${esc(p.id)}">
+          <div class="inbox-info"><b>${esc(p.title)}</b><small>${p.tracks.length} ${p.tracks.length === 1 ? 'pista' : 'pistas'} · ${fmtMB(p.bytes)} · ${timeAgo(p.at)}</small><small>${esc(p.tracks.join(', '))}</small></div>
+          <div class="inbox-bar hidden" role="progressbar" aria-label="Descargando" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          <div class="inbox-btns"><button class="btn ghost" data-a="drop">Descartar</button><button class="btn primary" data-a="add">Agregar</button></div>
+        </div>`).join('')
+      : `<div class="sub inbox-note" role="status">${box.state === 'busy' ? 'Revisando tu bandeja…' : box.state === 'offline' ? 'No se pudo conectar con Quimera. Revisa tu internet.' : 'No hay proyectos nuevos. En Quimera, abre una conversión de la Biblioteca y toca «Mandar proyecto a Arcadia».'}</div>
+        ${box.state === 'busy' ? '' : '<button class="btn primary inbox-main" data-a="again">Revisar otra vez</button>'}`}
+    </div>`;
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const btn = e.target.closest('[data-a]'); if (!btn || box.adding) return;
+      if (btn.dataset.a === 'again') return openInbox();
+      const row = btn.closest('[data-id]'), item = box.items.find((p) => p.id === row.dataset.id);
+      if (!item) return;
+      if (btn.dataset.a === 'drop') {
+        if (btn.dataset.sure === undefined) { btn.dataset.sure = ''; btn.textContent = '¿Seguro?'; return; }
+        try { await inbox.done(item.id); } catch (err) { return toast('No se pudo descartar. Revisa tu internet.'); }
+        box.items = box.items.filter((p) => p !== item); renderInboxBanner();
+        return box.items.length ? inboxSheet() : closeSheet();
+      }
+      await addFromInbox(item, row);
+    };
+  });
+}
+
+async function addFromInbox(item, row) {
+  const bar = row.querySelector('.inbox-bar'), add = row.querySelector('[data-a="add"]');
+  box.adding = true;
+  row.classList.add('busy-item'); bar.classList.remove('hidden');
+  row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  add.textContent = 'Bajando…';
+  let id;
+  try {
+    const file = await inbox.download(item, (f) => { bar.firstElementChild.style.transform = `scaleX(${f})`; bar.setAttribute('aria-valuenow', Math.round(f * 100)); add.textContent = `${Math.round(f * 100)} %`; });
+    add.textContent = 'Guardando…';
+    id = (await inbox.importNew(file, store, uid, S.projects.map((p) => p.title))).ids[0];
+    const loaded = (await store.loadProjects()).find((p) => p.id === id);
+    if (!loaded) throw new Error('No quedó guardado');
+    S.projects.unshift(loaded);
+  } catch (err) {
+    console.error(err);
+    box.adding = false;
+    if (err.status === 404) box.items = box.items.filter((p) => p !== item);
+    if (err.status === 401) { box.state = 'expired'; box.items = []; }
+    renderInboxBanner();
+    if ($('#overlay .inbox-body')) inboxSheet();
+    return toast(err.status === 404 ? 'Ese proyecto ya no está en la bandeja' : err.name === 'QuotaExceededError' ? 'No hay espacio en el celular para este proyecto' : 'No se pudo traer. Tus proyectos siguen igual; inténtalo otra vez.');
+  }
+  // Ya está guardado aquí. Si no se puede avisar a Quimera, solo se queda la copia en la bandeja.
+  try { await inbox.done(item.id); } catch (err) { console.warn('Bandeja', err); }
+  box.adding = false;
+  box.items = box.items.filter((p) => p !== item);
+  renderInboxBanner(); renderLibrary();
+  toast(`«${item.title}» ya está en Arcadia ✨`);
+  if ($('#overlay .inbox-body')) { closeSheet(); if (!S.project && !box.items.length) location.hash = 'p-' + id; }
+}
+$('#inbox').addEventListener('click', openInbox);
+
 async function route() {
   if (takeIncoming()) {
     await route();
-    if (incoming) sendSheet();
+    if (incoming?.inbox) { incoming = null; await openInbox(); }
+    else if (incoming) sendSheet();
     return;
   }
   closeSheet();
@@ -3752,7 +3862,10 @@ $('#app-version').textContent = 'v' + VERSION;
     S.settings.seeded = true; saveSettings();
   }
   store.askPersistence();
+  renderInboxBanner();
   await route();
+  setTimeout(autoInbox, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(autoInbox, 1200); });
   if (native.isApp()) {
     document.body.classList.add('is-app');
     native.watchIncoming((hash) => { location.hash = hash; }); // llega una pista de Abraham CT Music

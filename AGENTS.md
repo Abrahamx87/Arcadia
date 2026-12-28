@@ -126,7 +126,12 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
-- Al día con la v0.61 (26 dic 2026):
+- Al día con la v0.62 (27 dic 2026):
+  - v0.62: **bandeja de Quimera** (`js/bandeja.js`). El letrero de la Biblioteca trae los proyectos completos que Abraham arma en
+    Quimera («Mandar proyecto a Arcadia»). Se conecta una vez con el link `#recibir={u,bandeja,id}`; el permiso queda en
+    `localStorage` y solo sirve para la bandeja. Pregunta al abrir o regresar, máximo cada 30 minutos (cada consulta le cuesta un
+    poquito en Modal). Baja por pedazos y siempre entra como proyecto nuevo (`restoreBackup` con `fresh`). Probado en Chromium táctil
+    (`pruebas/bandeja_quimera.py`) y junto con el servidor de Quimera en local; falta verlo en el S25 Ultra.
   - v0.61: las uniones entre pedazos ya no truenan. Al dividir o poner un efecto de corte, a veces el pedazo de antes se pasaba
     una muestra y se encimaba con el siguiente (9 de 120 uniones al exportar). Ahora cada pedazo recibe la hora en que termina,
     no su duración (`playPiece` en `js/engine.js`; lo usan `play` y `renderMix`). No regreses a pasar la duración en

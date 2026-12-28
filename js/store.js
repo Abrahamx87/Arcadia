@@ -35,6 +35,7 @@ async function tx(store, mode, fn) {
     Promise.resolve(fn(os)).then((r) => { result = r; });
     t.oncomplete = () => resolve(result);
     t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error('No se pudo guardar')); // p. ej. sin espacio en el celular
   });
 }
 
