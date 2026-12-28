@@ -3652,14 +3652,15 @@ async function addFromInbox(item, row) {
   row.classList.add('busy-item'); bar.classList.remove('hidden');
   row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
   add.textContent = 'Bajando…';
-  let id;
+  let id, updated = false, kept = false;
   try {
     const file = await inbox.download(item, (f) => { bar.firstElementChild.style.transform = `scaleX(${f})`; bar.setAttribute('aria-valuenow', Math.round(f * 100)); add.textContent = `${Math.round(f * 100)} %`; });
     add.textContent = 'Guardando…';
-    id = (await inbox.importNew(file, store, uid, S.projects.map((p) => p.title))).ids[0];
-    const loaded = (await store.loadProjects()).find((p) => p.id === id);
+    const res = await inbox.importNew(file, store, uid, S.projects);
+    id = res.ids[0]; updated = res.replaced.length > 0; kept = res.kept.length > 0;
+    const all = await store.loadProjects(), loaded = all.find((p) => p.id === id);
     if (!loaded) throw new Error('No quedó guardado');
-    S.projects.unshift(loaded);
+    S.projects = [loaded, ...all.filter((p) => res.kept.includes(p.id)), ...S.projects.filter((p) => p.id !== id)];
   } catch (err) {
     console.error(err);
     box.adding = false;
@@ -3674,7 +3675,7 @@ async function addFromInbox(item, row) {
   box.adding = false;
   box.items = box.items.filter((p) => p !== item);
   renderInboxBanner(); renderLibrary();
-  toast(`«${item.title}» ya está en Arcadia ✨`);
+  toast(kept ? `«${item.title}» actualizado. Lo que habías movido quedó como «(mi versión)»` : updated ? `«${item.title}» actualizado ✨` : `«${item.title}» ya está en Arcadia ✨`);
   if ($('#overlay .inbox-body')) { closeSheet(); if (!S.project && !box.items.length) location.hash = 'p-' + id; }
 }
 $('#inbox').addEventListener('click', openInbox);

@@ -6,9 +6,9 @@ from playwright.sync_api import sync_playwright
 from _comun import captura, URL, revisar, terminar, voz_ejemplo
 Q='https://uknowmjau--amia-web.us-east.modal.run'; T='ab12'*10; TROZO=300_000
 voz=pathlib.Path(voz_ejemplo()).read_bytes()
-def paquete(audio='a0'):
-    P=dict(id='q-1',title='PHSYCO · Netón',bpm=128,createdAt=1,updatedAt=1,deletedAt=None,syncStatus='LOCAL',color='#B400FF',masterVolume=1,tracks=[
-      dict(id=f't{i}',type=t,name=n,color='#B400FF',volume=.7,pan=0,muted=False,solo=False,effects=[],regions=[dict(id=f'r{i}',name=n,audioId=audio,start=0,offset=0,length=20)]) for i,(n,t) in enumerate([('Instrumental','INSTRUMENTAL'),('Voz · Netón','VOCAL'),('Segunda aguda','CHOIR')])])
+def paquete(audio='a0',vol=.7,**mas):
+    P=dict(**mas,id='q-1',title='PHSYCO · Netón',bpm=128,createdAt=1,updatedAt=1,deletedAt=None,syncStatus='LOCAL',color='#B400FF',masterVolume=1,tracks=[
+      dict(id=f't{i}',type=t,name=n,color='#B400FF',volume=vol,pan=0,muted=False,solo=False,effects=[],regions=[dict(id=f'r{i}',name=n,audioId=audio,start=0,offset=0,length=20)]) for i,(n,t) in enumerate([('Instrumental','INSTRUMENTAL'),('Voz · Netón','VOCAL'),('Segunda aguda','CHOIR')])])
     h=json.dumps(dict(v=1,at=1,projects=[P],audio=[dict(id='a0',name='voz.wav',type='audio/wav',size=len(voz),offset=0)])).encode()
     return b'ARCADIA1'+struct.pack('<I',len(h))+h+voz
 E={'arch':paquete(),'hay':True,'cortes':1,'clave':T,'pedidos':[],'retirados':0,'red':True}
@@ -55,9 +55,19 @@ with sync_playwright() as p:
     t=titulos(); revisar('mandado dos veces entra como (2)', 'PHSYCO · Netón' in t and 'PHSYCO · Netón (2)' in t, t)
     revisar('lo que ya editaste no cambia', pg.evaluate("__arcadia.S().projects.find(x=>x.title==='PHSYCO · Netón').tracks[0].volume")==.11)
     pg.tap('#back'); pg.wait_for_timeout(600)
+    # con enlace: actualiza el mismo proyecto; si Abraham ya lo movió, su versión queda aparte
+    def manda(vol):
+        E['hay']=True; E['arch']=paquete(vol=vol,enlace='cancion-1'); pg.tap('#inbox'); pg.wait_for_selector('.inbox-item'); pg.wait_for_timeout(500); pg.tap('[data-a="add"]'); pg.wait_for_selector('#studio:not(.hidden)',timeout=20000); pg.wait_for_timeout(800); pg.tap('#back'); pg.wait_for_timeout(700)
+        return pg.evaluate("__arcadia.S().projects.filter(p=>p.enlace==='cancion-1').map(p=>[p.id,p.title,p.tracks[0].volume])")
+    a=manda(.5); n0=len(titulos()); c=manda(.6)
+    revisar('la actualización cae en el mismo proyecto', len(a)==len(c)==1 and a[0][:2]==c[0][:2] and c[0][2]==.6 and len(titulos())==n0,(a,c))
+    pg.evaluate("location.hash='p-'+__arcadia.S().projects.find(p=>p.enlace==='cancion-1').id"); pg.wait_for_selector('#studio:not(.hidden)'); pg.wait_for_timeout(900)
+    pg.evaluate("(async()=>{const p=__arcadia.S().project;p.tracks[0].volume=.22;p.updatedAt=Date.now();await (await import('./js/store.js')).saveProject(p)})()"); pg.wait_for_timeout(300); pg.tap('#back'); pg.wait_for_timeout(700); d=manda(.8)
+    mia=pg.evaluate("__arcadia.S().projects.filter(p=>p.title.includes('(mi versión)')).map(p=>[p.tracks[0].volume,!!p.enlace])")
+    revisar('si ya lo moviste, tu versión se guarda aparte', d[0][2]==.8 and d[0][0]==a[0][0] and mia==[[.22,False]],(d,mia))
     # archivo malo: no deja un proyecto a medias
     E['hay']=True; E['arch']=paquete('perdido'); antes=titulos(); pg.tap('#inbox'); pg.wait_for_selector('.inbox-item'); pg.wait_for_timeout(500); pg.tap('[data-a="add"]'); pg.wait_for_timeout(2500)
-    revisar('un proyecto dañado no entra', titulos()==antes); revisar('y se queda en la bandeja', E['hay'] and E['retirados']==2)
+    revisar('un proyecto dañado no entra', titulos()==antes); revisar('y se queda en la bandeja', E['hay'] and E['retirados']==5)
     pg.tap('[data-a="drop"]'); revisar('descartar pide confirmar', E['hay']); pg.tap('[data-a="drop"]'); pg.wait_for_timeout(700); revisar('descartar lo retira', not E['hay'])
     # sin internet y permiso vencido
     E['red']=False; pg.tap('#inbox'); pg.wait_for_timeout(900); revisar('sin internet lo dice', 'No se pudo conectar' in pg.inner_text('.inbox-body'))

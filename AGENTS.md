@@ -135,7 +135,11 @@ en el celular que en la compu.
     «Estudio · Corrido», con limitador propio y `mastering.trim` (dB extra). Procesadores en `js/studio-worklet.js`.
   - `js/transiciones.js`: subida, plato al revés, golpe y bajada (⋮ › Agregar transición), al tempo y en su propia pista. El eco de lado a
     lado tiene «Se aparta al cantar». El limitador busca picos entre muestras.
-  - **Al producir una canción:** primero lista TODAS las pistas del proyecto original (también coros). Lo que se agrega tiene que oírse:
+  - **Mismo proyecto, actualizado:** un `.arcadia` cuyo proyecto trae `enlace` reemplaza al que ya tiene ese enlace. Si Abraham lo movió, su
+    versión se guarda como «(mi versión)». Así una IA corrige la canción y el cambio cae en SU proyecto (`restoreBackup` con `own`).
+  - **Al producir una canción:** usa las voces y coros que ya trae el proyecto; no inventes coros. Las voces crudas pueden no coincidir con la
+    interpretación final: compáralas con el máster antes de usarlas. Una transición llamativa, máximo una o dos veces.
+  - **Al producir, además:** primero lista TODAS las pistas del proyecto original (también coros). Lo que se agrega tiene que oírse:
     mide cada pista contra voz + música, no basta con que esté puesta. Compara volumen, contraste y color con el máster original.
   - Los proyectos sin estos efectos usan el mismo camino de siempre. Un efecto que abre una voz en mono debe entrar por `toStereo`:
     sin eso la pista sube 3 dB sola.
