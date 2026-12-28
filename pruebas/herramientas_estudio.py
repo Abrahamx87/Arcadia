@@ -1,7 +1,7 @@
 # Herramientas de estudio (v0.63): suavizar eses, espacio para la voz, doblador, eco de lado a lado y limitador.
 # Se mide el audio que sale al exportar, con sonidos hechos a propósito.
 from playwright.sync_api import sync_playwright
-from _comun import URL, revisar, cerca, terminar
+from _comun import URL, captura, revisar, cerca, terminar
 JS = """async()=>{const A=__arcadia,P=A.S().project,E=A.engine,sr=48000,{EFFECTS,defaultParams}=await import('./js/effects.js');await E.ready();
  const mk=(id,s,f,ch=1)=>{const b=new AudioBuffer({length:sr*s,numberOfChannels:ch,sampleRate:sr});for(let c=0;c<ch;c++){const d=b.getChannelData(c);for(let i=0;i<d.length;i++)d[i]=f(i/sr,c)}E.registerBuffer(id,b)};
  let sd=1;const rnd=()=>(sd=sd*16807%2147483647)/2147483647*2-1;let l=0;
@@ -27,6 +27,10 @@ JS = """async()=>{const A=__arcadia,P=A.S().project,E=A.engine,sr=48000,{EFFECTS
  const [e0,e1]=await go([tr('a','clic',1,[['pingpong',{sync:'1/4',mix:80,dry:'no'}]]),tr('z','clic',4)].map((t,i)=>i?{...t,muted:true}:t));
  R.eco=[[.0,.05],[.6,.65],[1.2,1.25]].map(([a,b])=>[rms(e0,a+.012,b+.012),rms(e1,a+.012,b+.012)]);
  for(const preset of ['reggaeton','corrido','universal']){const m={enabled:true,preset,intensity:100,low:0,mid:0,high:0,trim:9};const [x,y]=await go([tr('a','fuerte',4)],m);let p=0;for(const v of x)p=Math.max(p,Math.abs(v));R['pico_'+preset]=20*Math.log10(p)}
+ // el eco se aparta mientras cantan
+ const eco=async(d)=>{const [x]=await go([tr('a','vocal',4,[['pingpong',{sync:'1/8',mix:100,dry:'no',duck:d}]])]);return rms(x,1.5,3)};R.aparta=await eco(80)-await eco(0);
+ // transiciones: la subida termina en la línea y crece; el golpe empieza en ella
+ const {makeTransition,TRANSITIONS}=await import('./js/transiciones.js');const tz={};for(const k in TRANSITIONS){const [x]=makeTransition(k,100,sr),n=x.length,q=(a,b)=>{let s=0;for(let i=a*n|0;i<(b*n|0);i++)s+=x[i]*x[i];return 10*Math.log10(s/((b-a)*n)+1e-12)};tz[k]=[n/sr,q(0,.2),q(.75,.95),x.every(Number.isFinite)]}R.trans=tz;
  // en vivo: poner y quitar «Espacio» no debe dejar la pista muda (un círculo de audio la callaría)
  P.tracks=[inst([['espacio',{}]]),voz];P.mastering={enabled:true,preset:'reggaeton',intensity:70,low:0,mid:0,high:0};E.setMastering(P.mastering);
  const an=E.ctx.createAnalyser();E.chains.clear();E.play(P,0);E.chains.get('i').pan.connect(an);const oir=async()=>{await new Promise(r=>setTimeout(r,700));const b=new Float32Array(2048);an.getFloatTimeDomainData(b);return Math.max(...b)};
@@ -48,8 +52,16 @@ with sync_playwright() as p:
     revisar('el doblador abre la voz', r['ancho'] > -40, r['ancho'])
     e = r['eco']
     revisar('el eco va a tiempo: izquierda y luego derecha', max(e[0]) < -80 and e[1][0] > e[1][1] + 20 and e[2][1] > e[2][0] + 20, e)
+    revisar('el eco se aparta al cantar', r['aparta'] < -6, r['aparta'])
+    t = r['trans']
+    revisar('subida y plato crecen; golpe y bajada caen', all(t[k][2] > t[k][1] + 10 for k in ('subida', 'plato')) and all(t[k][1] > t[k][2] + 10 for k in ('golpe', 'bajada')) and all(v[3] for v in t.values()), t)
     revisar('los estilos de estudio no pasan de −1 dB', r['pico_reggaeton'] < -1 and r['pico_corrido'] < -1, (r['pico_reggaeton'], r['pico_corrido']))
     revisar('en vivo la pista nunca se queda muda', min(r['vivo1'], r['vivo2'], r['vivo3']) > 0.05, (r['vivo1'], r['vivo2'], r['vivo3']))
     revisar('el limitador entra en vivo', r['limite'])
+    pg = b.new_context().new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); pg.goto(URL + '?debug'); pg.wait_for_timeout(1500); pg.locator('text=Demo').first.click(); pg.wait_for_timeout(1200)
+    pg.evaluate("__arcadia.engine.startPos=5"); pg.click('#menu'); pg.wait_for_timeout(500)
+    pg.click('[data-a="trans"]'); pg.wait_for_timeout(400); pg.screenshot(path=captura('transiciones.png')); pg.click('[data-tr="subida"]'); pg.wait_for_timeout(1500)
+    x = pg.evaluate("(()=>{const t=__arcadia.S().project.tracks.find(t=>t.name==='Transiciones');return t&&t.regions.map(r=>r.start+r.length)})()")
+    revisar('desde el menú, la subida termina en la línea blanca', x and cerca(x[0], 5, 0.01), x)
     b.close()
 terminar(errs)

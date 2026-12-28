@@ -99,6 +99,7 @@ en el celular que en la compu.
 | `js/master.js` | Masterización (5 estilos) |
 | `js/wordfx.js` | Pedir efectos con palabras |
 | `js/studio-worklet.js` | De-esser, espacio para la voz y limitador (muestra por muestra) |
+| `js/transiciones.js` | Subidas, golpes y bajadas hechas en la app |
 | `js/pitch-worklet.js` | Cambio de tono para el Shimmer (eco angelical) |
 | `js/store.js` / `js/backup.js` | Guardado local (IndexedDB) y respaldo |
 | `js/native.js` / `js/mediafocus.js` / `js/player.js` | Puente con la app Android, foco de audio, reproductor |
@@ -132,9 +133,13 @@ en el celular que en la compu.
   - Efectos nuevos: «Suavizar eses», «Espacio para la voz» (va en el instrumental y escucha a las pistas que no lo tienen, por
     `ms.key` en `js/engine.js`), «Doblador» y «Eco de lado a lado». Preset «Voz de estudio». Masters «Estudio · Reggaetón» y
     «Estudio · Corrido», con limitador propio y `mastering.trim` (dB extra). Procesadores en `js/studio-worklet.js`.
+  - `js/transiciones.js`: subida, plato al revés, golpe y bajada (⋮ › Agregar transición), al tempo y en su propia pista. El eco de lado a
+    lado tiene «Se aparta al cantar». El limitador busca picos entre muestras.
+  - **Al producir una canción:** primero lista TODAS las pistas del proyecto original (también coros). Lo que se agrega tiene que oírse:
+    mide cada pista contra voz + música, no basta con que esté puesta. Compara volumen, contraste y color con el máster original.
   - Los proyectos sin estos efectos usan el mismo camino de siempre. Un efecto que abre una voz en mono debe entrar por `toStereo`:
     sin eso la pista sube 3 dB sola.
-  - Probado en Chrome (`pruebas/herramientas_estudio.py`) y abriendo un proyecto de 9 pistas en tamaño de celular. Falta el S25 Ultra
+  - Probado en Chrome (`pruebas/herramientas_estudio.py`) y abriendo un proyecto de 12 pistas en tamaño de celular. Falta el S25 Ultra
     (que no se trabe con muchas pistas) y el oído de Abraham.
 - Al día con la v0.62 (27 dic 2026):
   - v0.62: **bandeja de Quimera** (`js/bandeja.js`). El letrero de la Biblioteca trae los proyectos completos que Abraham arma en

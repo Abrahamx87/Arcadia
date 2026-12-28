@@ -71,7 +71,7 @@ class Espacio extends AudioWorkletProcessor {
 registerProcessor('espacio', Espacio);
 
 class Limitador extends AudioWorkletProcessor {
-  static get parameterDescriptors() { return [knob('ceiling', 0.78, 0.1, 1)]; }
+  static get parameterDescriptors() { return [knob('ceiling', 0.88, 0.1, 1)]; }
   constructor() {
     super();
     const N = this.N = Math.round(sampleRate * 0.003);
@@ -79,7 +79,7 @@ class Limitador extends AudioWorkletProcessor {
     this.box = new Float32Array(N).fill(1); this.sum = N; this.q = []; this.t = 0; this.g = 1; this.rel = coef(0.09);
     // picos entre muestras (true peak): 3 puntos intermedios con un filtro sinc de 12
     this.h = [0.25, 0.5, 0.75].map((f) => Array.from({ length: 12 }, (_, k) => { const x = k - 6 + f || 1e-9; return Math.sin(Math.PI * x) / (Math.PI * x) * (0.5 + 0.5 * Math.cos(Math.PI * x / 6.5)); }));
-    this.w = [new Float32Array(24), new Float32Array(24)]; this.wi = 0;
+    this.w = [new Float32Array(24), new Float32Array(24)]; this.wi = 0; this.hot = 0;
   }
   process([inp], [out], p) {
     if (!inp.length) return true;
@@ -90,7 +90,8 @@ class Limitador extends AudioWorkletProcessor {
         const x = (inp[c] || inp[0])[i], w = this.w[c];
         w[wi] = w[wi + 12] = x;
         const a = Math.abs(x); if (a > pk) pk = a;
-        if (a > top * 0.5) for (const h of this.h) { let s = 0; for (let k = 0; k < 12; k++) s += w[wi + 12 - k] * h[k]; s = Math.abs(s); if (s > pk) pk = s; }
+        if (a > top * 0.45) this.hot = 26;                       // el punto intermedio se calcula 6 muestras después: no soltar antes
+        if (this.hot > 0 && this.hot--) for (const h of this.h) { let s = 0; for (let k = 0; k < 12; k++) s += w[wi + 12 - k] * h[k]; s = Math.abs(s); if (s > pk) pk = s; }
       }
       this.wi = (wi + 1) % 12;
       // lo más que hay que bajar en los próximos 3 ms, y se llega ahí en rampa

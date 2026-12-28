@@ -274,8 +274,15 @@ function pingpong(ctx) {
   input.connect(mono).connect(hp).connect(lp).connect(a);
   a.connect(b); b.connect(fb).connect(a);
   a.connect(merge, 0, 0); b.connect(merge, 0, 1);
-  merge.connect(wet).connect(output);
+  // El eco se aparta mientras cantan y se asoma en los huecos: así se nota sin ensuciar la letra.
+  const duck = ctx.createGain(), curve = (f) => Float32Array.from({ length: 1025 }, (_, i) => f(i / 512 - 1));
+  const abs = ctx.createWaveShaper(); abs.curve = curve((x) => Math.min(1, Math.abs(x) * 9));
+  const slow = ctx.createBiquadFilter(); slow.type = 'lowpass'; slow.frequency.value = 5; slow.Q.value = 0.5;
+  const less = ctx.createGain(); less.gain.value = 0;
+  mono.connect(abs).connect(slow).connect(less).connect(duck.gain);
+  merge.connect(duck).connect(wet).connect(output);
   return { input, output, set(p) {
+    less.gain.value = -(p.duck || 0) / 100;
     const t = Math.min(3, ECHO_BEATS[p.sync] * 60 / (p.bpm || 95));
     a.delayTime.value = b.delayTime.value = t;
     fb.gain.value = p.feedback / 100; wet.gain.value = p.mix / 100;
@@ -379,6 +386,7 @@ export const EFFECTS = {
       { key: 'sync', label: 'A tiempo con el beat', options: { '1/4': '1/4 (cada tiempo)', '1/8d': '1/8 con puntillo', '1/8': '1/8 (medio tiempo)', '1/16': '1/16', '1/2': '1/2 (dos tiempos)' }, def: '1/4' },
       { key: 'feedback', label: 'Repeticiones', min: 0, max: 85, step: 1, unit: '%', def: 35 },
       { key: 'mix', label: 'Mix', min: 0, max: 100, step: 1, unit: '%', def: 30 },
+      { key: 'duck', label: 'Se aparta al cantar', min: 0, max: 100, step: 1, unit: '%', def: 60 },
       { key: 'tone', label: 'Brillo del eco', min: 1000, max: 12000, step: 100, unit: 'Hz', def: 4000 },
       { key: 'dry', label: 'Voz original', options: { si: 'Se oye', no: 'Solo el eco' }, def: 'si' },
     ],
