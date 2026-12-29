@@ -36,7 +36,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.64';
+const VERSION = '0.65';
 const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -3612,108 +3612,142 @@ async function deliver(item, project) {
 // =====================================================================
 // Bandeja de Quimera: proyectos completos que llegan solos
 // =====================================================================
-const box = { items: [], state: '', at: 0, adding: false };   // state: '' | 'busy' | 'offline' | 'expired'
-const boxSeen = () => { try { return JSON.parse(localStorage.getItem('arcadia.quimera.vistos') || '[]'); } catch (e) { return []; } };
+const box = { items: [], state: '', at: 0, adding: null, progress: 0 };   // state: '' | 'busy' | 'offline' | 'expired'; adding: id del que está entrando
 const boxKey = (p) => `${p.id}@${p.at}`;
-function markSeen() { try { localStorage.setItem('arcadia.quimera.vistos', JSON.stringify(box.items.map(boxKey).slice(0, 50))); } catch (e) {} }
+// Los que bajaron bien pero no se pudieron guardar (dañados, sin espacio): no se vuelven a bajar solos cada vez que abres.
+// Los que ya entraron: si se cortó la red al avisarle a Quimera, no entran dos veces; solo se le vuelve a avisar.
+const boxList = (name) => { try { return JSON.parse(localStorage.getItem('arcadia.quimera.' + name) || '[]'); } catch (e) { return []; } };
+function mark(name, p, on) { try { localStorage.setItem('arcadia.quimera.' + name, JSON.stringify([...(on ? [boxKey(p)] : []), ...boxList(name).filter((k) => k !== boxKey(p))].slice(0, 50))); } catch (e) {} }
+const failed = (p) => boxList('fallidos').includes(boxKey(p));
+const setFailed = (p, on) => mark('fallidos', p, on);
 const fmtMB = (b) => `${Math.max(1, Math.round(b / 1048576))} MB`;
+const boxPct = () => `${Math.round(box.progress * 100)} %`;
+/** En la Biblioteca y en silencio: guardar un proyecto nunca pisa lo que editas ni corta lo que oyes. */
+const boxFree = () => !S.project && !engine.playing && !player.playing;
 
 function renderInboxBanner() {
-  const el = $('#inbox'), n = box.items.length;
-  el.classList.toggle('has-new', n > 0);
+  const el = $('#inbox'), bad = box.items.filter(failed).length, now = box.items.find((p) => p.id === box.adding);
+  el.classList.toggle('has-new', box.items.length > 0);
   const [t, s] = !inbox.linked() ? ['Quimera', 'Conéctala para que tus proyectos lleguen solos']
     : box.state === 'expired' ? ['Quimera', 'Hay que volver a conectarla']
-      : n ? [n === 1 ? 'Proyecto nuevo' : `${n} proyectos nuevos`, n === 1 ? box.items[0].title : 'Tócalos para agregarlos']
-        : box.state === 'busy' ? ['Quimera', 'Revisando tu bandeja…']
-          : box.state === 'offline' ? ['Quimera', 'Sin conexión. Toca para reintentar']
-            : ['Quimera', box.at ? 'Conectada. No hay proyectos nuevos' : 'Conectada. Toca para revisar'];
+      : now ? ['Trayendo un proyecto', `${now.title} · ${boxPct()}`]
+        : bad ? [bad === 1 ? 'Un proyecto no pudo entrar' : `${bad} proyectos no pudieron entrar`, 'Toca para revisarlo']
+          : box.items.length ? ['Proyecto nuevo', `${box.items[0].title} · entra solo`]
+            : box.state === 'busy' ? ['Quimera', 'Revisando tu bandeja…']
+              : box.state === 'offline' ? ['Quimera', 'Sin conexión. Toca para reintentar']
+                : ['Quimera', box.at ? 'Conectada. No hay proyectos nuevos' : 'Conectada. Toca para revisar'];
   el.querySelector('b').textContent = t;
   el.querySelector('span').textContent = s;
 }
 
-/** Pregunta por proyectos nuevos. Sola, máximo cada 30 minutos: cada consulta despierta el servidor de Quimera y gasta un poquito. */
+/** Pregunta por proyectos nuevos. Sola, máximo cada 10 minutos: cada consulta despierta el servidor de Quimera y gasta un poquito. */
 async function checkInbox(force) {
-  if (!inbox.linked() || box.state === 'busy' || box.adding || (!force && Date.now() - box.at < 30 * 60 * 1000)) return;
+  if (!inbox.linked() || box.state === 'busy' || box.adding || (!force && Date.now() - box.at < 10 * 60 * 1000)) return;
   box.state = 'busy'; renderInboxBanner();
-  try { box.items = await inbox.list(); box.state = ''; box.at = Date.now(); }
+  try {
+    const all = await inbox.list(), got = boxList('recibidos');
+    for (const p of all) if (got.includes(boxKey(p))) inbox.done(p.id).catch(() => {});
+    box.items = all.filter((p) => !got.includes(boxKey(p))); box.state = ''; box.at = Date.now();
+  }
   catch (err) { console.warn('Bandeja', err); box.state = err.status === 401 ? 'expired' : 'offline'; if (box.state === 'expired') box.items = []; }
   renderInboxBanner();
 }
-/** Al abrir o regresar: avisa una sola vez por proyecto y solo si estás en la Biblioteca, nunca encima de lo que editas. */
-async function autoInbox() {
-  await checkInbox(false);
-  const seen = boxSeen();
-  if (box.items.some((p) => !seen.includes(boxKey(p))) && !S.project && !engine.playing && !player.playing && !$('#overlay .scrim:not(.closing)')) inboxSheet();
+/** Mete a la Biblioteca todo lo que espera, uno por uno y sin preguntar. */
+async function takeInbox() {
+  while (inbox.linked() && !box.adding && boxFree()) {
+    const item = box.items.find((p) => !failed(p));
+    if (!item || !await addFromInbox(item)) return;
+  }
 }
+/** Al abrir o regresar: los proyectos entran solos. */
+async function autoInbox() { await checkInbox(false); await takeInbox(); }
 async function openInbox() {
   inboxSheet();
-  if (inbox.linked()) { await checkInbox(true); if ($('#overlay .inbox-body')) inboxSheet(); }
+  if (!inbox.linked()) return;
+  await checkInbox(true);
+  if ($('#overlay .inbox-body')) inboxSheet();
+  await takeInbox();
 }
 
 function inboxSheet() {
-  markSeen();
   openSheet((el) => {
     const on = inbox.linked() && box.state !== 'expired';
     el.innerHTML = sheetHead(box.items.length ? 'Proyectos nuevos' : 'Quimera') + `<div class="sheet-body inbox-body">
-      ${!on ? `<div class="sub inbox-note">${box.state === 'expired' ? 'El permiso ya no sirve. Vuelve a conectar Arcadia desde Quimera.' : 'Conecta Arcadia una sola vez y los proyectos que armes en Quimera aparecerán aquí.'}</div>
+      ${!on ? `<div class="sub inbox-note">${box.state === 'expired' ? 'El permiso ya no sirve. Vuelve a conectar Arcadia desde Quimera.' : 'Conecta Arcadia una sola vez y los proyectos que armes en Quimera entrarán solos.'}</div>
         <ol class="inbox-steps"><li>Abre Quimera y toca tu saldo, arriba.</li><li>Baja hasta «Arcadia» y toca <b>Conectar Arcadia</b>.</li></ol>
         <a class="btn primary inbox-main" href="${inbox.QUIMERA}/" target="_blank" rel="noopener">Abrir Quimera</a>`
     : box.items.length ? box.items.map((p) => `<div class="inbox-item" data-id="${esc(p.id)}">
           <div class="inbox-info"><b>${esc(p.title)}</b><small>${p.tracks.length} ${p.tracks.length === 1 ? 'pista' : 'pistas'} · ${fmtMB(p.bytes)} · ${timeAgo(p.at)}</small><small>${esc(p.tracks.join(', '))}</small></div>
-          <div class="inbox-bar hidden" role="progressbar" aria-label="Descargando" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-          <div class="inbox-btns"><button class="btn ghost" data-a="drop">Descartar</button><button class="btn primary" data-a="add">Agregar</button></div>
+          ${failed(p) ? `<div class="inbox-btns"><button class="btn ghost" data-a="drop">Descartar</button><button class="btn primary" data-a="add">Intentar otra vez</button></div>`
+        : `<div class="inbox-bar" role="progressbar" aria-label="Descargando" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><small class="inbox-now" role="status">Entra solo a tu Biblioteca</small>`}
         </div>`).join('')
       : `<div class="sub inbox-note" role="status">${box.state === 'busy' ? 'Revisando tu bandeja…' : box.state === 'offline' ? 'No se pudo conectar con Quimera. Revisa tu internet.' : 'No hay proyectos nuevos. En Quimera, abre una conversión de la Biblioteca y toca «Mandar proyecto a Arcadia».'}</div>
         ${box.state === 'busy' ? '' : '<button class="btn primary inbox-main" data-a="again">Revisar otra vez</button>'}`}
     </div>`;
     el.onclick = async (e) => {
       if (e.target.closest('[data-x]')) return closeSheet();
-      const btn = e.target.closest('[data-a]'); if (!btn || box.adding) return;
+      const btn = e.target.closest('[data-a]'); if (!btn) return;
       if (btn.dataset.a === 'again') return openInbox();
-      const row = btn.closest('[data-id]'), item = box.items.find((p) => p.id === row.dataset.id);
+      if (box.adding) return toast('Espera a que termine de entrar el otro proyecto');
+      const item = box.items.find((p) => p.id === btn.closest('[data-id]').dataset.id);
       if (!item) return;
       if (btn.dataset.a === 'drop') {
         if (btn.dataset.sure === undefined) { btn.dataset.sure = ''; btn.textContent = '¿Seguro?'; return; }
         try { await inbox.done(item.id); } catch (err) { return toast('No se pudo descartar. Revisa tu internet.'); }
+        setFailed(item, false);
         box.items = box.items.filter((p) => p !== item); renderInboxBanner();
         return box.items.length ? inboxSheet() : closeSheet();
       }
-      await addFromInbox(item, row);
+      setFailed(item, false); inboxSheet();
+      await takeInbox();
     };
   });
 }
 
-async function addFromInbox(item, row) {
-  const bar = row.querySelector('.inbox-bar'), add = row.querySelector('[data-a="add"]');
-  box.adding = true;
-  row.classList.add('busy-item'); bar.classList.remove('hidden');
-  row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  add.textContent = 'Bajando…';
-  let id, updated = false, kept = false;
+/** Pinta el avance donde se vea: en el letrero y, si está abierta, en la hoja. */
+function paintInbox(text) {
+  renderInboxBanner();
+  const row = [...document.querySelectorAll('#overlay .inbox-item')].find((r) => r.dataset.id === box.adding), bar = row?.querySelector('.inbox-bar');
+  if (!bar) return;
+  bar.firstElementChild.style.transform = `scaleX(${box.progress})`; bar.setAttribute('aria-valuenow', Math.round(box.progress * 100));
+  row.querySelector('.inbox-now').textContent = text || `Bajando… ${boxPct()}`;
+}
+
+/** Baja y guarda un proyecto. Devuelve si quedó. */
+async function addFromInbox(item) {
+  box.adding = item.id; box.progress = 0; paintInbox();
+  let updated = false, kept = false, down = false;
   try {
-    const file = await inbox.download(item, (f) => { bar.firstElementChild.style.transform = `scaleX(${f})`; bar.setAttribute('aria-valuenow', Math.round(f * 100)); add.textContent = `${Math.round(f * 100)} %`; });
-    add.textContent = 'Guardando…';
+    const file = await inbox.download(item, (f) => { box.progress = f; paintInbox(); });
+    down = true;
+    while (!boxFree()) { paintInbox('Entra cuando regreses a la Biblioteca'); await new Promise((r) => setTimeout(r, 500)); }
+    paintInbox('Guardando…');
     const res = await inbox.importNew(file, store, uid, S.projects);
-    id = res.ids[0]; updated = res.replaced.length > 0; kept = res.kept.length > 0;
+    const id = res.ids[0]; updated = res.replaced.length > 0; kept = res.kept.length > 0;
     const all = await store.loadProjects(), loaded = all.find((p) => p.id === id);
     if (!loaded) throw new Error('No quedó guardado');
     S.projects = [loaded, ...all.filter((p) => res.kept.includes(p.id)), ...S.projects.filter((p) => p.id !== id)];
   } catch (err) {
     console.error(err);
-    box.adding = false;
+    box.adding = null;
+    if (down) setFailed(item, true);          // bajó completo y aun así no entró: no insistir solo
     if (err.status === 404) box.items = box.items.filter((p) => p !== item);
     if (err.status === 401) { box.state = 'expired'; box.items = []; }
     renderInboxBanner();
     if ($('#overlay .inbox-body')) inboxSheet();
-    return toast(err.status === 404 ? 'Ese proyecto ya no está en la bandeja' : err.name === 'QuotaExceededError' ? 'No hay espacio en el celular para este proyecto' : 'No se pudo traer. Tus proyectos siguen igual; inténtalo otra vez.');
+    if (err.status !== 404) toast(err.name === 'QuotaExceededError' ? 'No hay espacio en el celular para el proyecto nuevo' : down ? `«${item.title}» no pudo entrar. Tus proyectos siguen igual.` : 'Se cortó la descarga del proyecto nuevo. Se intenta otra vez al regresar.');
+    return err.status === 404;
   }
   // Ya está guardado aquí. Si no se puede avisar a Quimera, solo se queda la copia en la bandeja.
+  mark('recibidos', item, true);
   try { await inbox.done(item.id); } catch (err) { console.warn('Bandeja', err); }
-  box.adding = false;
+  box.adding = null;
   box.items = box.items.filter((p) => p !== item);
-  renderInboxBanner(); renderLibrary();
+  renderInboxBanner();
+  if (!S.project) renderLibrary();
   toast(kept ? `«${item.title}» actualizado. Lo que habías movido quedó como «(mi versión)»` : updated ? `«${item.title}» actualizado ✨` : `«${item.title}» ya está en Arcadia ✨`);
-  if ($('#overlay .inbox-body')) { closeSheet(); if (!S.project && !box.items.length) location.hash = 'p-' + id; }
+  if ($('#overlay .inbox-body')) { if (box.items.length) inboxSheet(); else closeSheet(); }
+  return true;
 }
 $('#inbox').addEventListener('click', openInbox);
 
@@ -3738,6 +3772,7 @@ async function route() {
     $('#library').classList.remove('hidden');
     renderLibrary();
     player.refresh();
+    takeInbox();                              // lo que llegó mientras editabas
   }
 }
 $('#back').addEventListener('click', () => { location.hash = ''; });

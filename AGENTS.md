@@ -128,6 +128,12 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.65 (29 dic 2026), rama `bandeja/importar-sola`: **los proyectos de la bandeja entran solos** (lo pidió Abraham: «que solo me
+  tenga que meter a la aplicación y ya esté allá adentro»). Al abrir o regresar, sin botón «Agregar» (`takeInbox` en `js/app.js`).
+  - Espera a que estés en la Biblioteca y en silencio. Un dañado o sin espacio no se vuelve a bajar solo (`arcadia.quimera.fallidos`). Si se
+    corta la red al avisar a Quimera, no entra dos veces (`arcadia.quimera.recibidos`).
+  - Pregunta máximo cada 10 minutos (antes 30). Sigue haciendo falta «Conectar Arcadia» una sola vez.
+  - Probado en Chrome (`pruebas/bandeja_quimera.py`); falta el S25 Ultra.
 - En revisión, la v0.64 (28 dic 2026), rama `estudio/edicion-en-grupo`: **edición en grupo** como BandLab (de un video de Abraham).
   - Con varias seleccionadas (dejar presionado; ahora sale un círculo, `showRing`), todas tienen bolitas: al jalar una se recortan todas lo
     mismo (`trim.items`; el tope lo pone la que tiene menos audio, para que sigan alineadas). Al dividir quedan seleccionados los
