@@ -36,7 +36,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.63';
+const VERSION = '0.64';
 const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -458,7 +458,7 @@ function renderStudio() {
       const sel = S.sel.regionId === r.id;
       const msel = !sel && S.multi && S.multi.includes(r.id);
       return `<div class="region ${sel ? 'selected' : ''} ${msel ? 'msel' : ''} ${loading ? 'loading' : ''} ${r.length * scale < 90 ? 'narrow' : ''}" data-region="${r.id}" data-track="${t.id}"
-        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(vc(t.color), 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel && !(S.multi && S.multi.length > 1) ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}${sel && !S.cut && !(S.multi && S.multi.length > 1) ? fadeHandles(r, scale) : ''}</div>`;
+        style="left:${r.start * scale}px;width:${Math.max(3, r.length * scale)}px;background:${shade(vc(t.color), 0.5)};opacity:${dim ? 0.35 : 1}">${cutHtml(r, scale) || (sel || msel ? '<i class="r-knob l" data-trim="l" aria-label="Recortar inicio"></i><i class="r-knob r" data-trim="r" aria-label="Recortar final"></i>' : '')}${fadeHtml(r, scale)}${sel && !S.cut && !(S.multi && S.multi.length > 1) ? fadeHandles(r, scale) : ''}</div>`;
     }).join('');
     // Como en BandLab: cada pista tiene su fondo del mismo color (oscuro) de lado a lado,
     // y antes del inicio de la canción se ve su nombre con el botón +Fx.
@@ -1350,13 +1350,30 @@ function startTrim(e, knob) {
   const el = knob.closest('.region');
   const found = findRegion(el.dataset.region);
   if (!found) return false;
+  const side = knob.dataset.trim, ids = selectedIds();
+  // con varias seleccionadas se recortan todas a la vez, lo mismo cada una (así siguen alineadas)
+  const items = (ids.includes(found.region.id) ? ids : [found.region.id]).map((id) => {
+    const f = findRegion(id), r = f.region;
+    return { r, track: f.track, el: document.querySelector(`[data-region="${id}"]`), start: r.start, offset: r.offset, length: r.length,
+      dur: engine.buffers.get(r.audioId)?.duration ?? (r.offset + r.length), next: null };
+  }).filter((g) => g.el);
+  const MIN = 0.05; // lo más chiquita que puede quedar (50 ms)
+  let lo = -Infinity, hi = Infinity;
+  for (const g of items) {
+    const mates = items.filter((x) => x !== g && x.track === g.track);   // no encimarse con otra de las seleccionadas
+    if (side === 'l') {
+      // el inicio no puede ir antes del principio del audio ni antes del 0 de la canción
+      lo = Math.max(lo, -g.offset, -g.start, ...mates.filter((x) => x.start < g.start).map((x) => x.start + x.length - g.start));
+      hi = Math.min(hi, g.length - MIN);
+    } else {
+      lo = Math.max(lo, MIN - g.length);
+      hi = Math.min(hi, g.dur - g.offset - g.length, ...mates.filter((x) => x.start > g.start).map((x) => x.start - g.start - g.length));
+    }
+  }
   const r = found.region;
-  const dur = engine.buffers.get(r.audioId)?.duration ?? (r.offset + r.length);
-  trim = { el, r, side: knob.dataset.trim, x0: e.clientX, start: r.start, offset: r.offset, length: r.length, dur,
-    moved: false, next: { start: r.start, offset: r.offset, length: r.length } };
+  trim = { items, side, x0: e.clientX, edge: side === 'l' ? r.start : r.start + r.length, lo: Math.min(0, lo), hi: Math.max(0, hi), d: 0, moved: false };
   knob.setPointerCapture(e.pointerId);
-  el.classList.add('trimming');
-  fullWaveTiles(el, found.track, r, dur);
+  items.forEach((g) => { g.el.classList.add('trimming'); fullWaveTiles(g.el, g.track, g.r, g.dur); });
   return true;
 }
 /** Al empezar a estirar, se dibuja la onda de TODO el audio (también lo escondido), para que
@@ -1390,35 +1407,35 @@ function moveTrim(e) {
   if (!t.moved && Math.abs(dx) < 3) return;
   if (!t.moved) $('#rmenu').classList.add('hidden');
   t.moved = true;
-  const MIN = 0.05; // lo más chiquita que puede quedar (50 ms)
   const beat = 60 / S.project.bpm;
   const snap = (x) => (S.settings.snap ? Math.round(x / beat) * beat : x);
-  if (t.side === 'l') {
-    const end = t.start + t.length;
-    // el inicio no puede ir antes del principio del audio ni antes del 0 de la canción
-    let ns = snap(t.start + dx / scale);
-    ns = Math.max(ns, t.start - t.offset, 0);
-    ns = Math.min(ns, end - MIN);
-    const d = ns - t.start;
-    t.next = { start: ns, offset: t.offset + d, length: t.length - d };
-  } else {
-    let ne = snap(t.start + t.length + dx / scale);
-    ne = Math.min(ne, t.start + (t.dur - t.offset));
-    ne = Math.max(ne, t.start + MIN);
-    t.next = { start: t.start, offset: t.offset, length: ne - t.start };
+  const d = t.d = clamp(snap(t.edge + dx / scale) - t.edge, t.lo, t.hi);
+  for (const g of t.items) {
+    g.next = t.side === 'l' ? { start: g.start + d, offset: g.offset + d, length: g.length - d } : { start: g.start, offset: g.offset, length: g.length + d };
+    const w = Math.max(3, g.next.length * scale);
+    g.el.style.left = g.next.start * scale + 'px';
+    g.el.style.width = w + 'px';
+    clipCanvases(g.el, g.next.offset * scale, w);
   }
-  const w = Math.max(3, t.next.length * scale);
-  t.el.style.left = t.next.start * scale + 'px';
-  t.el.style.width = w + 'px';
-  clipCanvases(t.el, t.next.offset * scale, w);
+  showBand(t.edge + d, 0);      // rayita que cruza todas las pistas: se ve justo dónde va quedando el corte
 }
 function endTrim() {
   const t = trim;
-  setTimeout(() => { trim = null; }, 0);
-  t.el.classList.remove('trimming');
-  const n = t.next;
-  if (t.moved && (n.start !== t.start || n.length !== t.length)) commit(() => Object.assign(t.r, n));
+  setTimeout(() => { trim = null; placeMenu(); }, 0);
+  hideDragBand();
+  t.items.forEach((g) => g.el.classList.remove('trimming'));
+  if (t.moved && Math.abs(t.d) > 1e-9) commit(() => { t.items.forEach((g) => Object.assign(g.r, g.next)); settleRegions(t.items.map((g) => ({ region: g.r, track: g.track }))); });
   else renderStudio();
+}
+/** Después de mover o estirar: lo que quede debajo de esas regiones se recorta (nunca suenan dos cosas encimadas). */
+function settleRegions(list) {
+  const set = new Set(list.map((f) => f.region.id));
+  for (const t of new Set(list.map((f) => f.track))) {
+    const mine = list.filter((f) => f.track === t).map((f) => f.region);
+    let others = t.regions.filter((x) => !set.has(x.id));
+    for (const r of mine) others = clearRange(others, r.start, r.start + r.length);
+    t.regions = [...others, ...mine];
+  }
 }
 
 // ---------- Arrastrar las agarraderas del fade ----------
@@ -1457,14 +1474,22 @@ function endFadeDrag() {
 
 // Dejar presionada una región (medio segundo) la suma a la selección: así seleccionas varias (como BandLab)
 let longPressed = false, lpTimer = 0, lpAt = null;
-function cancelLongPress() { clearTimeout(lpTimer); lpTimer = 0; lpAt = null; }
+function cancelLongPress() { clearTimeout(lpTimer); lpTimer = 0; lpAt = null; document.getElementById('lp-ring')?.remove(); }
+/** Círculo que se va llenando alrededor del dedo: avisa cuánto falta para que se seleccione. */
+function showRing(x, y) {
+  const el = document.createElement('div');
+  el.id = 'lp-ring'; el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.innerHTML = '<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="37" pathLength="100"/></svg>';
+  document.body.appendChild(el);
+}
 $('#tracks').addEventListener('pointerdown', (e) => {
   const reg = !S.cut && !S.recording && e.target.closest('[data-region]');
   cancelLongPress();
   if (!reg || e.target.closest('[data-trim],[data-fadeh]') || pinch) return;
   lpAt = { x: e.clientX, y: e.clientY };
+  showRing(e.clientX, e.clientY);
   lpTimer = setTimeout(() => {
-    lpTimer = 0;
+    lpTimer = 0; document.getElementById('lp-ring')?.remove();
     if (drag && drag.moved) return;
     if (drag) { drag.el.releasePointerCapture?.(e.pointerId); drag = null; }
     const id = reg.dataset.region;
@@ -1477,7 +1502,7 @@ $('#tracks').addEventListener('pointerdown', (e) => {
     longPressed = true; setTimeout(() => { longPressed = false; }, 700);
     try { navigator.vibrate && navigator.vibrate(25); } catch (er) {}
     renderStudio();
-    toast(next.length > 1 ? `${next.length} regiones seleccionadas · deja presionada otra para sumarla` : 'Región seleccionada');
+    toast(next.length > 1 ? `${next.length} seleccionadas · se mueven, dividen y recortan juntas` : 'Región seleccionada');
   }, 480);
 }, true);
 $('#tracks').addEventListener('pointermove', (e) => {
@@ -1502,7 +1527,7 @@ $('#tracks').addEventListener('pointerdown', (e) => {
   if (ids.length > 1) {
     // varias seleccionadas: se mueven juntas (de lado)
     const group = ids.map((id) => { const f = findRegion(id); return { ...f, el: document.querySelector(`[data-region="${id}"]`), start0: f.region.start }; });
-    drag = { group, el, region: found.region, track: found.track, x0: e.clientX, y0: e.clientY, start0: found.region.start, moved: false, newStart: found.region.start, minStart: Math.min(...group.map((g) => g.start0)) };
+    drag = { group, el, region: found.region, track: found.track, x0: e.clientX, y0: e.clientY, start0: found.region.start, moved: false, newStart: found.region.start, minStart: Math.min(...group.map((g) => g.start0)), maxEnd: Math.max(...group.map((g) => g.start0 + g.region.length)) };
     el.setPointerCapture(e.pointerId);
     return;
   }
@@ -1526,6 +1551,7 @@ $('#tracks').addEventListener('pointermove', (e) => {
     d = Math.max(-drag.minStart, d);
     drag.delta = d;
     drag.group.forEach((g) => { if (g.el) g.el.style.left = (g.start0 + d) * pps() + 'px'; });
+    showBand(drag.minStart + d, drag.maxEnd - drag.minStart);
     return;
   }
   if (!drag.moved && Math.abs(dx) < 5 && Math.abs(dy) < 12) return;
@@ -1548,16 +1574,18 @@ $('#tracks').addEventListener('pointermove', (e) => {
   drag.el.style.transform = `translateY(${row.getBoundingClientRect().top - drag.srcTop}px)`;
   showDragBand(drag);
 });
-/** Franja que marca, en todas las pistas, el tiempo que ocupa la región mientras la arrastras. */
-function showDragBand(d) {
+/** Franja que marca, en todas las pistas, el tiempo que ocupa lo que arrastras (con largo 0 es solo una rayita). */
+function showBand(start, length) {
   let band = document.getElementById('drag-band');
   if (!band) { band = document.createElement('div'); band.id = 'drag-band'; }
-  const lane = d.srcRow.querySelector('[data-lane]');
-  if (band.parentElement !== lane.parentElement.parentElement) $('#tracks').appendChild(band);
+  if (band.parentElement !== $('#tracks')) $('#tracks').appendChild(band);
+  const lane = document.querySelector('#tracks [data-lane]'); if (!lane) return;
   const lb = lane.getBoundingClientRect(), tb = $('#tracks').getBoundingClientRect();
-  band.style.left = (lb.left - tb.left + d.newStart * pps()) + 'px';
-  band.style.width = Math.max(2, d.region.length * pps()) + 'px';
+  band.classList.toggle('line', !length);
+  band.style.left = (lb.left - tb.left + start * pps()) + 'px';
+  band.style.width = (length ? Math.max(2, length * pps()) : 1) + 'px';
 }
+function showDragBand(d) { showBand(d.newStart, d.region.length); }
 function hideDragBand() { document.getElementById('drag-band')?.remove(); }
 const endDrag = () => {
   if (cutDrag) return endCutDrag();
@@ -1568,17 +1596,11 @@ const endDrag = () => {
   setTimeout(() => { drag = null; placeMenu(); }, 0);
   if (d.group) {
     d.group.forEach((g) => g.el && g.el.classList.remove('dragging'));
+    hideDragBand();
     if (!d.moved || !d.delta) return;
-    const set = new Set(d.group.map((g) => g.region.id));
     commit(() => {
       d.group.forEach((g) => { g.region.start = g.start0 + d.delta; });
-      // en cada pista, lo que quede debajo de las movidas se recorta (nunca suenan dos cosas encimadas)
-      for (const t of new Set(d.group.map((g) => g.track))) {
-        const moved = d.group.filter((x) => x.track === t).map((x) => x.region);
-        let others = t.regions.filter((x) => !set.has(x.id));
-        for (const r of moved) others = clearRange(others, r.start, r.start + r.length);
-        t.regions = [...others, ...moved];
-      }
+      settleRegions(d.group);
     });
     return;
   }
@@ -1850,7 +1872,12 @@ function placeMenu() {
   const mh = m.offsetHeight || 46, mw = m.offsetWidth || 230;
   const row = el.closest('.track-row');
   const first = row && row === row.parentElement.querySelector('.track-row');
-  const top = rr.top - tr.top + (first ? rr.height + 8 : -mh - 8);
+  let top = rr.top - tr.top + (first ? rr.height + 8 : -mh - 8);
+  if (ids.length > 1) {
+    // con varias, el menú va afuera del grupo (arriba o abajo de todas) para no tapar ninguna ni sus bolitas
+    const rows = [...document.querySelectorAll('#tracks .track-row')], on = rows.filter((x) => ids.some((id) => x.querySelector(`[data-region="${id}"]`)));
+    if (on.length) top = on[0] === rows[0] ? on[on.length - 1].getBoundingClientRect().bottom - tr.top + 8 : on[0].getBoundingClientRect().top - tr.top - mh - 8;
+  }
   // El menú va al INICIO de la región (donde casi siempre trabajas) y nunca se sale de la pantalla:
   // si la región empieza muy a la derecha, el menú se recorre a la izquierda para que se vea completo.
   const off = tr.left + fracNow;                               // pantalla → coordenadas de las pistas
@@ -1962,11 +1989,21 @@ function multiAction(act, ids) {
     const pos = engine.position;
     const hit = list.filter((f) => pos > f.region.start + 0.02 && pos < f.region.start + f.region.length - 0.02);
     if (!hit.length) { toast('Pon la línea blanca dentro de las regiones para dividirlas'); return; }
+    // como BandLab: quedan seleccionados los pedazos de la derecha (y las que ya estaban enteras de ese lado)
+    const after = list.filter((f) => !hit.includes(f) && f.region.start >= pos - 0.02).map((f) => ({ id: f.region.id, trackId: f.track.id }));
+    const mainId = S.sel.regionId; let main = null;
     commit(() => hit.forEach((f) => {
       const r = f.region, [, right] = splitPieces(r, pos - r.start);
       r.length = pos - r.start; r.fadeOut = 0; f.track.regions.push(right);
+      const it = { id: right.id, trackId: f.track.id };
+      after.push(it); if (r.id === mainId) main = it;
     }));
-    tapFeedback(); toast(`${hit.length} regiones divididas en la línea blanca ✂`);
+    main = main || after.find((x) => x.id === mainId) || after[0];
+    S.sel = { trackId: main.trackId, regionId: main.id };
+    S.multi = after.length > 1 ? after.map((x) => x.id) : [];
+    S.menuOpen = false;            // el menú se quita para que las puedas mover o recortar luego luego
+    renderStudio(); tapFeedback();
+    toast('Divididas ✂ · quedó seleccionada la parte derecha');
   }
 }
 

@@ -22,6 +22,7 @@ que todavía no se arregla. Si una prueba falla se intenta una segunda vez, y si
 | `fades_y_quitar_efectos.py` | Curvas de fade exactas y «Quitar efectos» regresa el original |
 | `copiar_con_opciones.py`, `copiar_pegar.py` | Copiar, pegar en la línea blanca, pista nueva y deshacer |
 | `menu_con_scroll.py`, `menu_ganancia_fade.py` | Menú flotante, ganancia, fades, selección múltiple y unir |
+| `edicion_en_grupo.py` | Varias seleccionadas: se dividen, se mueven y se recortan juntas, sin encimar audio |
 | `volumen_en_bolita.py` | El número de volumen va dentro de la bolita |
 | `pausa_sin_brinco.py` | La línea blanca no brinca al pausar |
 | `linea_con_reloj_trabado.py`, `linea_trabada_casos.py` | La línea avanza aunque Android falle |
