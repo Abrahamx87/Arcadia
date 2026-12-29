@@ -128,6 +128,13 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.64 (28 dic 2026), rama `estudio/edicion-en-grupo`: **edición en grupo** como BandLab (de un video de Abraham).
+  - Con varias seleccionadas (dejar presionado; ahora sale un círculo, `showRing`), todas tienen bolitas: al jalar una se recortan todas lo
+    mismo (`trim.items`; el tope lo pone la que tiene menos audio, para que sigan alineadas). Al dividir quedan seleccionados los
+    pedazos de la derecha. Al mover sale la franja en todas las pistas y al recortar una rayita (`showBand`).
+  - El menú flotante sale afuera del grupo, para no tapar bolitas. Se cierra al dividir varias.
+  - Estirar una región sobre la de al lado ahora recorta la de abajo (`settleRegions`), también con una sola: antes sonaban encimadas.
+  - Probado en Chrome (`pruebas/edicion_en_grupo.py`); falta el S25 Ultra.
 - En revisión, la v0.63 (27 dic 2026), rama `estudio/productor`: **herramientas de estudio**. Nacieron de producir una canción completa
   con el motor de Arcadia: lo que hizo falta se agregó a la app.
   - Efectos nuevos: «Suavizar eses», «Espacio para la voz» (va en el instrumental y escucha a las pistas que no lo tienen, por
