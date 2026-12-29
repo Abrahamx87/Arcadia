@@ -128,13 +128,19 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.66 (29 dic 2026), rama `arreglo/mezclador-parpadeo`:
+  - Al picarle a S o M menos de ~0.8 s después de abrir el mezclador, todas las tarjetas desaparecían y volvían a entrar: `renderMixer`
+    rehacía el HTML y la animación `.opening` empezaba de nuevo. Ahora cambia solo lo diferente (`patchNode`).
+  - La bolita de volumen mide 34 px de verdad. En la v0.59 `input[type=range]::-webkit-slider-thumb` le ganaba a `.mc-vol` y se quedaba en
+    22 px: el número se salía y no iba centrado.
+  - Probado en Chrome (`pruebas/mezclador_sin_parpadeo.py`, falla con la v0.65); falta el S25 Ultra.
 - En revisión, la v0.65 (29 dic 2026), rama `bandeja/importar-sola`: **los proyectos de la bandeja entran solos** (lo pidió Abraham: «que solo me
   tenga que meter a la aplicación y ya esté allá adentro»). Al abrir o regresar, sin botón «Agregar» (`takeInbox` en `js/app.js`).
   - Espera a que estés en la Biblioteca y en silencio. Un dañado o sin espacio no se vuelve a bajar solo (`arcadia.quimera.fallidos`). Si se
     corta la red al avisar a Quimera, no entra dos veces (`arcadia.quimera.recibidos`).
   - Pregunta máximo cada 10 minutos (antes 30). Sigue haciendo falta «Conectar Arcadia» una sola vez.
   - Probado en Chrome (`pruebas/bandeja_quimera.py`); falta el S25 Ultra.
-- En revisión, la v0.64 (28 dic 2026), rama `estudio/edicion-en-grupo`: **edición en grupo** como BandLab (de un video de Abraham).
+- v0.64 (28 dic 2026, publicada): **edición en grupo** como BandLab (de un video de Abraham).
   - Con varias seleccionadas (dejar presionado; ahora sale un círculo, `showRing`), todas tienen bolitas: al jalar una se recortan todas lo
     mismo (`trim.items`; el tope lo pone la que tiene menos audio, para que sigan alineadas). Al dividir quedan seleccionados los
     pedazos de la derecha. Al mover sale la franja en todas las pistas y al recortar una rayita (`showBand`).
