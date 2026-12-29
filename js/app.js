@@ -36,7 +36,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.65';
+const VERSION = '0.66';
 const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -2521,7 +2521,7 @@ function renderMixer() {
   const p = S.project, panel = $('#mixer');
   if (!p || !panel) return;
   const scroll = panel.scrollTop;
-  panel.innerHTML = p.tracks.map((t, i) => `
+  const html = p.tracks.map((t, i) => `
     <div class="mix-row ${t.muted ? 'muted' : ''}" style="--i:${i}">
       <div class="mix-card" style="background:${vc(t.color)}">
         <div class="mc-top">
@@ -2532,7 +2532,7 @@ function renderMixer() {
           <button class="mc-more" data-mmore="${t.id}" aria-label="Opciones de ${esc(t.name)}">${icon('ic-more')}</button>
         </div>
         <div class="mc-bottom">
-          <div class="mc-volw"><input type="range" class="mc-vol" data-mvol="${t.id}" min="0" max="1.5" step="0.001" value="${t.volume}" aria-label="Volumen de ${esc(t.name)}" style="--fill:${shade(t.color, 0.62)}"><span class="mc-db" aria-hidden="true">${volShort(t.volume)}</span></div>
+          <div class="mc-volw"><input type="range" class="mc-vol" data-mvol="${t.id}" min="0" max="1.5" step="0.001" value="${t.volume}" aria-label="Volumen de ${esc(t.name)}" style="--fill:${shade(t.color, 0.62)}"><span class="mc-db${volShort(t.volume).length > 4 ? ' largo' : ''}" aria-hidden="true">${volShort(t.volume)}</span></div>
           <div class="knob" data-knob="${t.id}" role="slider" aria-label="Paneo de ${esc(t.name)}" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="${t.pan}">
             ${knobSvg(t.pan)}<span class="kl">L</span><span class="kr">R</span>
           </div>
@@ -2540,8 +2540,25 @@ function renderMixer() {
       </div>
       <button class="mix-icon" data-mhead="${t.id}" style="color:${vc(t.color)}">${icon(TYPES[t.type]?.icon || 'ic-other')}</button>
     </div>`).join('') + `<div class="mix-row" style="--i:${p.tracks.length}"><button class="mix-master level" data-a="automix">${icon('ic-sparkle', 'sm')}Mezcla automática</button><button class="mix-master" data-a="level">Nivelar volumen</button><button class="mix-master" data-a="master">Volumen general · ${volToDb(p.masterVolume ?? 1)} dB</button></div>`;
+  // Se cambia solo lo que cambió. Rehacer las tarjetas repetía su animación de entrada: al picarle a S o M
+  // recién abierto el mezclador, todas desaparecían y volvían a entrar.
+  const next = panel.cloneNode(false);
+  next.innerHTML = html;
+  if (panel.children.length === next.children.length) [...panel.children].forEach((row, i) => patchNode(row, next.children[i]));
+  else panel.replaceChildren(...next.childNodes);
   panel.scrollTop = scroll;
   paintRanges(panel);
+}
+/** Deja el nodo `a` igual que `b` tocando solo lo diferente (así no se reinician animaciones ni toques). */
+function patchNode(a, b) {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); return; }
+  if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  if (a.nodeName === 'INPUT') { if (a.value !== b.value) a.value = b.value; return; }
+  const ac = [...a.childNodes], bc = [...b.childNodes];
+  if (ac.length !== bc.length) { a.replaceChildren(...bc); return; }
+  ac.forEach((x, i) => patchNode(x, bc[i]));
 }
 // Animación de abrir/cerrar el mezclador: las tarjetas salen desde la izquierda una tras otra.
 let mixerAnim = null;
@@ -2607,7 +2624,9 @@ $('#open-mixer').addEventListener('click', () => toggleMixer());
     beginLive();
     findTrack(e.target.dataset.mvol).volume = parseFloat(e.target.value);
     paintRanges(e.target.parentElement);
-    e.target.parentElement.querySelector('.mc-db').textContent = volShort(parseFloat(e.target.value));
+    const num = e.target.parentElement.querySelector('.mc-db');
+    num.textContent = volShort(parseFloat(e.target.value));
+    num.classList.toggle('largo', num.textContent.length > 4);
     bubble(e.target);
     liveChange();
   });
