@@ -86,8 +86,11 @@ en el celular que en la compu.
 - **Todo, antes del PR:** `python3 pruebas/correr.py`. GitHub lo repite en cada PR (`.github/workflows/pruebas.yml`).
 - Función nueva o error corregido = su prueba, con `revisar(...)`. Primero mírala fallar sin el arreglo.
 - Las pruebas usan Chrome de escritorio. No comprueban el APK, el Bluetooth real ni el S25 Ultra: dilo cuando aplique.
-- **Frenos** (`.claude/hooks/`, solo en Claude Code): bloquean guardar llaves, audios, videos o modelos, y le preguntan a
-  Abraham antes de publicar. No los rodees. Si usas otra herramienta, cumple esas mismas reglas a mano.
+- **Frenos**: bloquean guardar llaves, audios, videos o modelos, y le preguntan a Abraham antes de publicar. No los rodees
+  (nada de `--no-verify`). Reglas en `.claude/hooks/frenos.py`; `.agents/hooks/` las traduce para Antigravity y `.githooks/` las
+  aplica en git con cualquier IA. Si tu herramienta no corre ninguno, cúmplelas a mano.
+- **IA en la nube (Antigravity u otra):** `bash .agents/preparar.sh` deja lista la máquina. Habilidades del proyecto en `.agents/skills/`:
+  `probar-arcadia`, `sonido-arcadia` e `interfaz-arcadia`. Úsalas.
 
 ### Archivos principales
 | Archivo | Qué hace |
@@ -129,6 +132,9 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- 31 dic 2026, rama `harness/antigravity`: preparación para que Antigravity (Gemini) trabaje aquí con las mismas reglas que Claude. No
+  cambia la app. Probado con `pruebas/frenos_antigravity.py`, con pedidos simulados; falta verlo dentro de Antigravity, cuya
+  documentación no aclara si los agentes remotos corren `hooks.json`. Por eso también están los frenos de git.
 - En revisión, la v0.67 (30 dic 2026), rama `estudio/antes-despues`: **Antes y después, al mismo volumen** (`js/comparar.js`).
   - Entra por Masterizar › «Comparar antes y después» y por ⋮. Toma 20 s desde la línea blanca, los prepara en las dos versiones y los
     toca juntos (una en silencio): se cambia al instante. Compara «Efectos y master» o «Solo el master». No cambia el proyecto.

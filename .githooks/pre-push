@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Freno de git: nadie sube directo a main, porque llegar ahí publica la app en el celular de Abraham. Va por rama y PR.
+while read -r _ _ destino _; do
+  if [ "$destino" = "refs/heads/main" ]; then
+    echo "⛔ Subir a main publica Arcadia. Sube tu rama, abre un PR y pídele permiso a Abraham en el chat." >&2
+    exit 1
+  fi
+done
