@@ -9,9 +9,14 @@ const MAGIC = 'ARCADIA1';
 /** Arma el archivo de respaldo. */
 export async function makeBackup(projects, store, { cover = 'cover:', defaultCover = 'cover:default' } = {}) {
   const ids = new Set([defaultCover]);
+  const addId = (id) => { if (id && !String(id).startsWith('demo:')) ids.add(id); };
   for (const p of projects) {
     ids.add(cover + p.id);
-    for (const t of p.tracks || []) for (const r of t.regions || []) if (r.audioId && !r.audioId.startsWith('demo:')) ids.add(r.audioId);
+    for (const t of p.tracks || []) for (const r of t.regions || []) {
+      addId(r.audioId);
+      addId(r.pitch?.base?.audioId);
+      for (const op of r.orig?.pieces || []) addId(op.audioId);
+    }
   }
   const audio = [], parts = [];
   let offset = 0;
@@ -64,6 +69,8 @@ export async function restoreBackup(file, store, existing, { fresh = null, title
       for (const t of p.tracks || []) for (const r of t.regions || []) {
         if (ids.has(r.audioId)) r.audioId = ids.get(r.audioId);
         else if (!String(r.audioId).startsWith('demo:')) throw new Error('Al proyecto le falta un audio');
+        if (r.pitch?.base?.audioId && ids.has(r.pitch.base.audioId)) r.pitch.base.audioId = ids.get(r.pitch.base.audioId);
+        for (const op of r.orig?.pieces || []) if (ids.has(op.audioId)) op.audioId = ids.get(op.audioId);
       }
     }
   }

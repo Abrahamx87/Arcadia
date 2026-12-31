@@ -41,9 +41,13 @@ export function makePitchName(base, semi, vel) {
   return tag ? `${cleanPitchName(base)} · ${tag}` : cleanPitchName(base);
 }
 
+const CONTEXT_SEC = 0.25; // contexto real a los lados del segmento cuando el buffer continúa (~2 bloques STFT)
+
 /**
  * Estira y/o cambia el tono de un segmento [offset, offset + length] de `buf` conservando
  * su número de canales (mono/estéreo) y su frecuencia de muestreo (44.1 / 48 kHz).
+ * Si `buf` tiene audio real antes o después del segmento, lo pasa como contexto al motor
+ * y recorta exactamente las muestras del segmento para evitar caídas en los bordes internos.
  */
 export async function stretchAudioSegment(buf, offset, length, { semitonos = 0, velocidad = 1, cuidarVoz = true, onProgress = null } = {}) {
   const sr = buf.sampleRate;
@@ -51,18 +55,67 @@ export async function stretchAudioSegment(buf, offset, length, { semitonos = 0, 
   const s0 = Math.max(0, Math.min(buf.length, Math.round(offset * sr)));
   const s1 = Math.max(s0, Math.min(buf.length, Math.round((offset + length) * sr)));
   const segLen = Math.max(1, s1 - s0);
+  const ctxSamples = Math.round(CONTEXT_SEC * sr);
+  const padL = Math.min(s0, ctxSamples);
+  const padR = Math.min(buf.length - s1, ctxSamples);
+  const inStart = s0 - padL;
+  const inEnd = s1 + padR;
+  const inLen = Math.max(1, inEnd - inStart);
+
   const chans = [];
   for (let c = 0; c < ch; c++) {
     const src = buf.getChannelData(c);
-    const slice = new Float32Array(segLen);
-    if (s1 > s0) slice.set(src.subarray(s0, s1));
+    const slice = new Float32Array(inLen);
+    if (inEnd > inStart) slice.set(src.subarray(inStart, inEnd));
     chans.push(slice);
   }
   const out = await estirar(chans, sr, { semitonos, velocidad, cuidarVoz, onProgress });
-  const outLen = Math.max(1, out[0].length);
+  const expectedOut = Math.max(1, Math.round(segLen / velocidad));
+  const outStart = padL > 0 ? Math.min(Math.max(0, out[0].length - expectedOut), Math.round(padL / velocidad)) : 0;
+  const outLen = Math.max(1, Math.min(expectedOut, out[0].length - outStart));
   const res = new AudioBuffer({ length: outLen, numberOfChannels: ch, sampleRate: sr });
-  for (let c = 0; c < ch; c++) res.copyToChannel(out[c], c);
+  for (let c = 0; c < ch; c++) {
+    const d = (outStart === 0 && outLen === out[c].length) ? out[c] : out[c].subarray(outStart, outStart + outLen);
+    res.copyToChannel(d, c);
+  }
   return res;
+}
+
+/**
+ * Agrupa regiones contiguas de la misma pista que comparten el mismo audio fuente y los mismos
+ * parámetros de tono/velocidad, para estirarlas en una sola pasada continua sin bache ni clic
+ * en la unión y sin mover la frontera ni una muestra.
+ */
+export function groupContiguousTargets(items) {
+  const byTrack = new Map();
+  for (const it of items) {
+    if (!byTrack.has(it.track)) byTrack.set(it.track, []);
+    byTrack.get(it.track).push(it);
+  }
+  const groups = [];
+  for (const list of byTrack.values()) {
+    const ordered = [...list].sort((a, b) => a.region.start - b.region.start);
+    let cur = null;
+    for (const it of ordered) {
+      const prev = cur ? cur[cur.length - 1] : null;
+      const canJoin = prev
+        && !prev.returningBase && !it.returningBase
+        && prev.srcAudioId === it.srcAudioId
+        && Math.abs(prev.semi - it.semi) < 1e-4
+        && Math.abs(prev.vel - it.vel) < 1e-4
+        && prev.cuidarVoz === it.cuidarVoz
+        && Math.abs((prev.region.start + prev.region.length) - it.region.start) < 2e-3
+        && Math.abs((prev.srcOffset + prev.srcLength) - it.srcOffset) < 2e-3;
+      if (canJoin) {
+        cur.push(it);
+      } else {
+        if (cur) groups.push(cur);
+        cur = [it];
+      }
+    }
+    if (cur) groups.push(cur);
+  }
+  return groups;
 }
 
 /**

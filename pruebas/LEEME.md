@@ -21,6 +21,7 @@ que todavía no se arregla. Si una prueba falla se intenta una segunda vez, y si
 | `antes_despues.py` | Las dos versiones suenan igual de fuerte y a la par, y comparar no cambia el proyecto |
 | `tono_y_velocidad.py` | Examen del reto `docs/retos/tono-y-velocidad.md`: afinación, tiempo, voz natural, deshacer y quitar efectos |
 | `tono_y_velocidad_extra.py` | Casos extra de tono y velocidad: vista previa en vivo, selección múltiple, traslapes sin borrar audio, re-edición desde el original y pantalla de 360 px |
+| `tono_efectos_y_uniones.py` | Regresión: conservar Entrecortado, Univerb y efectos de corte al reajustar tono (incluso tras cortar/mover o recargar) y uniones contiguas sin bache ni clic |
 | `uniones_sin_huecos.py` | Al dividir, los pedazos quedan pegados sin perder ni una muestra |
 | `auditoria_efectos_pista.py` | Ningún efecto atrasa el audio y el delay cae a tiempo con el BPM |
 | `fades_y_quitar_efectos.py` | Curvas de fade exactas y «Quitar efectos» regresa el original |

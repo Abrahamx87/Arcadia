@@ -14,7 +14,7 @@ import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { Comparador, opciones } from './comparar.js';
 import { TRANSITIONS, makeTransition } from './transiciones.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
-import { pitchTag, fmtSemi, fmtVel, fmtDur, makePitchName, stretchAudioSegment, detectOverlaps, settleWithoutOverlap, TonoPreview } from './tono.js';
+import { pitchTag, fmtSemi, fmtVel, fmtDur, makePitchName, stretchAudioSegment, groupContiguousTargets, detectOverlaps, settleWithoutOverlap, TonoPreview } from './tono.js';
 
 // =====================================================================
 // Constantes y utilidades
@@ -2107,21 +2107,176 @@ function univerbSheet(ids) {
 }
 
 // ---------- Tono y velocidad (región y canción completa) ----------
-/** Si la región ya pasó por Tono y velocidad y conservamos su original limpio, parte de ahí para no degradar dos veces. */
+/**
+ * Resuelve el audio limpio JUSTO ANTES de aplicar Tono y velocidad (con sus efectos previos intactos:
+ * Entrecortado, Univerb, efectos de corte, etc.), distinto de `orig` (que apunta al original sin ningún efecto).
+ * Soporta que la región se haya movido, cortado o recortado después de aplicar tono, y también tras recargar.
+ */
 async function resolveStretchSource(r) {
-  if (r.pitch && r.orig) {
-    const pieces = restorePieces(r);
-    if (pieces.length === 1) {
-      const p = pieces[0];
-      const buf = await engine.getBuffer(p.audioId).catch(() => null);
-      if (buf) {
-        return { fromOrig: true, origPiece: p, audioId: p.audioId, offset: p.offset, length: p.length,
-          prevSemi: r.pitch.semi || 0, prevVel: r.pitch.vel || 1, prevVoz: r.pitch.voz !== false };
+  const base = r.pitch && r.pitch.base;
+  if (base && base.audioId) {
+    const buf = await engine.getBuffer(base.audioId).catch(() => null);
+    if (buf) {
+      const prevVel = r.pitch.vel || 1;
+      const dOut = Math.max(0, r.offset - (base.outOffset || 0));
+      const srcOffset = Math.max(0, Math.min(buf.duration, base.offset + dOut * prevVel));
+      const maxEnd = Math.min(buf.duration, base.offset + base.length);
+      const srcLength = Math.max(0, Math.min(r.length * prevVel, maxEnd - srcOffset));
+      if (srcLength >= 0.002) {
+        return {
+          fromBase: true,
+          audioId: base.audioId,
+          offset: srcOffset,
+          length: srcLength,
+          baseName: base.name || r.name,
+          hadOrig: !!base.hadOrig,
+          prevSemi: r.pitch.semi || 0,
+          prevVel,
+          prevVoz: r.pitch.voz !== false,
+        };
       }
     }
   }
-  return { fromOrig: false, origPiece: null, audioId: r.audioId, offset: r.offset, length: r.length,
-    prevSemi: 0, prevVel: 1, prevVoz: true };
+  return {
+    fromBase: false,
+    audioId: r.audioId,
+    offset: r.offset,
+    length: r.length,
+    baseName: r.name,
+    hadOrig: !!r.orig,
+    prevSemi: 0,
+    prevVel: 1,
+    prevVoz: true,
+  };
+}
+
+/** Construye una región restaurada a su audio base (justo antes de Tono), conservando `orig` si había efectos previos. */
+function buildRestoredFromPitch(r, t, newStart, fadeScale) {
+  const len = t.srcLength;
+  const fi = Math.min(len, (r.fadeIn || 0) * fadeScale);
+  const fo = Math.min(len - fi, (r.fadeOut || 0) * fadeScale);
+  const next = {
+    ...clone(r),
+    id: r.id,
+    name: t.baseName,
+    audioId: t.srcAudioId,
+    start: newStart,
+    offset: t.srcOffset,
+    length: len,
+    fadeIn: fi,
+    fadeOut: fo,
+  };
+  delete next.pitch;
+  if (t.hadOrig && r.orig) {
+    next.orig = makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, 1 / t.prevVel, t.srcOffset);
+  } else {
+    delete next.orig;
+  }
+  return next;
+}
+
+/**
+ * Procesa una lista de targets (de región o canción) agrupando pedazos contiguos del mismo audio
+ * en una sola pasada continua para que no haya bache ni clic en la unión ni se mueva ni una muestra.
+ */
+async function stretchTargetGroups(targets, { isSong = false, songVel = 1, done, labelFor }) {
+  const groups = groupContiguousTargets(targets);
+  const cache = new Map();
+  const outById = new Map();
+  const totalGroups = groups.length;
+
+  for (let gi = 0; gi < totalGroups; gi++) {
+    const group = groups[gi];
+    const first = group[0];
+
+    if (group.length === 1 && first.returningBase) {
+      const newStart = isSong ? first.region.start / songVel : first.region.start;
+      const fadeScale = isSong ? 1 / songVel : first.prevVel;
+      outById.set(first.region.id, { t: first, region: buildRestoredFromPitch(first.region, first, newStart, fadeScale) });
+      continue;
+    }
+
+    const buf = await engine.getBuffer(first.srcAudioId);
+    const sr = buf.sampleRate;
+    const srcStart = first.srcOffset;
+    const inSamples = group.map((it) => Math.max(1, Math.round(Math.min(it.srcLength, Math.max(0.01, buf.duration - it.srcOffset)) * sr)));
+    const maxAvail = Math.max(1, buf.length - Math.round(srcStart * sr));
+    const totalIn = Math.min(maxAvail, inSamples.reduce((a, b) => a + b, 0));
+    const totalInSec = totalIn / sr;
+    const semi = first.semi, vel = first.vel, cuidarVoz = first.cuidarVoz;
+    const cKey = `${first.srcAudioId}|${Math.round(srcStart * sr)}|${totalIn}|${semi}|${vel.toFixed(5)}|${cuidarVoz ? 1 : 0}`;
+
+    let audioId, totalOutSamples;
+    if (cache.has(cKey)) {
+      ({ audioId, totalOutSamples } = cache.get(cKey));
+    } else {
+      const lbl = labelFor(gi, totalGroups, first);
+      done.set(lbl, gi / totalGroups);
+      const fin = await stretchAudioSegment(buf, srcStart, totalInSec, {
+        semitonos: semi,
+        velocidad: vel,
+        cuidarVoz,
+        onProgress: (prog) => {
+          const tot = (gi + prog) / totalGroups;
+          done.set(`${lbl} · ${Math.round(tot * 100)} %`, tot);
+        },
+      });
+      audioId = uid();
+      totalOutSamples = fin.length;
+      const nm = makePitchName(first.baseName, semi, vel);
+      engine.registerBuffer(audioId, fin);
+      await store.saveAudio(audioId, encodeWavFloat(fin), nm);
+      cache.set(cKey, { audioId, totalOutSamples });
+    }
+
+    const cuts = [0];
+    let accIn = 0;
+    for (let j = 0; j < group.length - 1; j++) {
+      accIn += inSamples[j];
+      cuts.push(Math.min(totalOutSamples, Math.round(accIn / vel)));
+    }
+    cuts.push(totalOutSamples);
+
+    const groupNewStart = isSong ? first.region.start / songVel : first.region.start;
+    for (let j = 0; j < group.length; j++) {
+      const t = group[j], r = t.region;
+      const outOffset = cuts[j] / sr;
+      const outLen = Math.max(1, cuts[j + 1] - cuts[j]) / sr;
+      const newStart = group.length > 1 ? groupNewStart + outOffset : groupNewStart;
+      const fadeScale = isSong ? 1 / songVel : (t.prevVel / t.vel);
+      const fi = Math.min(outLen, (r.fadeIn || 0) * fadeScale);
+      const fo = Math.min(outLen - fi, (r.fadeOut || 0) * fadeScale);
+      const relRate = t.vel / (t.useBase ? t.prevVel : 1);
+      const orig = makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, relRate, outOffset);
+      const next = {
+        ...clone(r),
+        id: r.id,
+        name: makePitchName(t.baseName, t.semi, t.vel),
+        audioId,
+        start: newStart,
+        offset: outOffset,
+        length: outLen,
+        fadeIn: fi,
+        fadeOut: fo,
+        orig,
+        pitch: {
+          semi: t.semi,
+          vel: t.vel,
+          voz: t.cuidarVoz,
+          base: {
+            audioId: t.srcAudioId,
+            offset: t.srcOffset,
+            length: t.srcLength,
+            outOffset,
+            name: t.baseName,
+            hadOrig: t.hadOrig,
+          },
+        },
+      };
+      outById.set(r.id, { t, region: next });
+    }
+  }
+  return outById;
 }
 
 function pitchStepperField(label, id, min, max, step, value, shown, defVal) {
@@ -2173,8 +2328,9 @@ async function regionPitchSheet(ids) {
   if (!list.length) return;
   if (engine.playing) stopPlayback();
   const sources = await Promise.all(list.map((f) => resolveStretchSource(f.region)));
-  const allOrig = sources.every((s) => s.fromOrig);
-  const samePitch = allOrig && sources.every((s) => s.prevSemi === sources[0].prevSemi
+  const allBase = sources.every((s) => s.fromBase);
+  const hasPrevFx = sources.some((s) => s.hadOrig);
+  const samePitch = allBase && sources.every((s) => s.prevSemi === sources[0].prevSemi
     && Math.round(s.prevVel * 100) === Math.round(sources[0].prevVel * 100)
     && s.prevVoz === sources[0].prevVoz);
   const relative = !samePitch;
@@ -2191,24 +2347,30 @@ async function regionPitchSheet(ids) {
 
   const buildTargets = () => list.map((f, i) => {
     const s = sources[i], vel = st.velPct / 100;
-    const canCompose = relative && s.fromOrig && (s.prevVel * vel) >= 0.15 && (s.prevVel * vel) <= 6;
+    const canCompose = relative && s.fromBase && (s.prevVel * vel) >= 0.15 && (s.prevVel * vel) <= 6;
     const targetSemi = relative ? (canCompose ? s.prevSemi + st.semi : st.semi) : st.semi;
     const targetVel = relative ? (canCompose ? s.prevVel * vel : vel) : vel;
-    const useOrig = (!relative && s.fromOrig) || canCompose;
+    const useBase = (!relative && s.fromBase) || canCompose;
+    const srcAudioId = useBase ? s.audioId : f.region.audioId;
+    const srcOffset = useBase ? s.offset : f.region.offset;
+    const srcLength = useBase ? s.length : f.region.length;
+    const returningBase = useBase && Math.abs(targetSemi) < 1e-4 && Math.abs(targetVel - 1) < 1e-4;
     return {
       trackId: f.track.id,
       track: f.track,
       region: f.region,
-      srcAudioId: useOrig ? s.audioId : f.region.audioId,
-      srcOffset: useOrig ? s.offset : f.region.offset,
-      srcLength: useOrig ? s.length : f.region.length,
-      prevVel: useOrig ? s.prevVel : 1,
+      srcAudioId,
+      srcOffset,
+      srcLength,
+      baseName: useBase ? s.baseName : f.region.name,
+      hadOrig: useBase ? s.hadOrig : !!f.region.orig,
+      prevVel: useBase ? s.prevVel : 1,
       semi: targetSemi,
       vel: targetVel,
       cuidarVoz: st.cuidarVoz,
-      useOrig,
-      origPiece: useOrig ? s.origPiece : null,
-      newLength: (useOrig ? s.length : f.region.length) / targetVel,
+      useBase,
+      returningBase,
+      newLength: srcLength / targetVel,
     };
   });
 
@@ -2225,7 +2387,9 @@ async function regionPitchSheet(ids) {
       </button>
       <div class="tn-card">
         <div class="tn-stat"><span>${list.length > 1 ? 'Duración total' : 'Duración'}</span><b data-tn-dur></b></div>
-        ${allOrig ? '<div class="tn-note">Parte de tu audio original para conservar la máxima calidad.</div>' : '<div class="tn-note">Doble toque en una barra o toca su número para volver al original.</div>'}
+        ${allBase
+          ? `<div class="tn-note">${hasPrevFx ? 'Parte de tu audio con efectos previos para conservar la calidad.' : 'Parte de tu audio original para conservar la máxima calidad.'}</div>`
+          : '<div class="tn-note">Doble toque en una barra o toca su número para volver al original.</div>'}
       </div>
       <div class="tn-warn hidden" data-tn-warn>
         <p data-tn-wmsg></p>
@@ -2288,9 +2452,9 @@ async function regionPitchSheet(ids) {
           ? `${st.solo ? 'Solo' : 'En la canción'} · ${fmtTime(preview.desde)}–${fmtTime(preview.desde + preview.largo)}`
           : (st.solo ? 'Solo esta región' : 'Dentro de la canción');
 
-      const backToOrig = !relative && st.semi === 0 && st.velPct === 100;
-      el.querySelector('[data-a="tn-ok"]').textContent = backToOrig
-        ? 'Volver al audio original'
+      const backToBase = !relative && st.semi === 0 && st.velPct === 100;
+      el.querySelector('[data-a="tn-ok"]').textContent = backToBase
+        ? (hasPrevFx ? 'Quitar cambio de tono' : 'Volver al audio original')
         : list.length > 1 ? `Aplicar a ${list.length} regiones` : 'Aplicar a la región';
     };
 
@@ -2342,9 +2506,9 @@ async function regionPitchSheet(ids) {
         const targets = buildTargets();
         const unchanged = targets.every((t, i) => {
           const r = list[i].region;
-          const sameS = Math.abs(t.semi - (t.useOrig ? sources[i].prevSemi : 0)) < 1e-4;
-          const sameV = Math.abs(t.vel - (t.useOrig ? sources[i].prevVel : 1)) < 1e-4;
-          const sameZ = t.semi === 0 || t.cuidarVoz === (t.useOrig ? sources[i].prevVoz : true);
+          const sameS = Math.abs(t.semi - (t.useBase ? sources[i].prevSemi : 0)) < 1e-4;
+          const sameV = Math.abs(t.vel - (t.useBase ? sources[i].prevVel : 1)) < 1e-4;
+          const sameZ = t.semi === 0 || t.cuidarVoz === (t.useBase ? sources[i].prevVoz : true);
           return sameS && sameV && sameZ && !(!relative && r.pitch && st.semi === 0 && st.velPct === 100);
         });
         if (unchanged) { toast('Mueve el tono o la velocidad para aplicar un cambio'); return; }
@@ -2366,71 +2530,12 @@ async function applyRegionPitch(targets, overlapMode = 'shift') {
   if (engine.playing) stopPlayback();
   const done = busy('Cambiando tono y velocidad…');
   try {
-    const cache = new Map();
-    const made = [];
-    for (let idx = 0; idx < targets.length; idx++) {
-      const t = targets[idx], r = t.region;
-      const baseName = restorePieces(r)[0]?.name || r.name;
-      const returningOrig = t.useOrig && t.origPiece && Math.abs(t.semi) < 1e-4 && Math.abs(t.vel - 1) < 1e-4;
-      if (returningOrig) {
-        const op = t.origPiece;
-        const len = op.length;
-        const fi = Math.min(len, (r.fadeIn || 0) * t.prevVel);
-        const fo = Math.min(len - fi, (r.fadeOut || 0) * t.prevVel);
-        const next = { ...clone(r), id: r.id, name: op.name || baseName, audioId: op.audioId, offset: op.offset, length: len,
-          fadeIn: fi, fadeOut: fo };
-        delete next.orig; delete next.pitch;
-        made.push({ t, region: next });
-        continue;
-      }
-
-      const buf = await engine.getBuffer(t.srcAudioId);
-      const sr = buf.sampleRate;
-      const segLen = Math.min(t.srcLength, Math.max(0.01, buf.duration - t.srcOffset));
-      const cKey = `${t.srcAudioId}|${Math.round(t.srcOffset * sr)}|${Math.round(segLen * sr)}|${t.semi}|${t.vel.toFixed(5)}|${t.cuidarVoz ? 1 : 0}`;
-      let audioId, dur;
-      if (cache.has(cKey)) {
-        ({ audioId, dur } = cache.get(cKey));
-      } else {
-        const label = targets.length > 1 ? `Procesando ${idx + 1} de ${targets.length}…` : 'Cambiando tono y velocidad…';
-        done.set(label, idx / targets.length);
-        const fin = await stretchAudioSegment(buf, t.srcOffset, segLen, {
-          semitonos: t.semi,
-          velocidad: t.vel,
-          cuidarVoz: t.cuidarVoz,
-          onProgress: (p) => {
-            const tot = (idx + p) / targets.length;
-            done.set(`${label} ${Math.round(tot * 100)} %`, tot);
-          },
-        });
-        audioId = uid();
-        dur = fin.duration;
-        const nm = makePitchName(baseName, t.semi, t.vel);
-        engine.registerBuffer(audioId, fin);
-        await store.saveAudio(audioId, encodeWavFloat(fin), nm);
-        cache.set(cKey, { audioId, dur });
-      }
-
-      const scaleFade = t.prevVel / t.vel;
-      const fi = Math.min(dur, (r.fadeIn || 0) * scaleFade);
-      const fo = Math.min(dur - fi, (r.fadeOut || 0) * scaleFade);
-      const orig = t.useOrig && t.origPiece
-        ? makeOrig([{ ...t.origPiece, start: r.start }], r.start, -Infinity, Infinity, t.vel)
-        : makeOrig([r], r.start, -Infinity, Infinity, t.vel);
-      const next = {
-        ...clone(r),
-        id: r.id,
-        name: makePitchName(baseName, t.semi, t.vel),
-        audioId,
-        offset: 0,
-        length: dur,
-        fadeIn: fi,
-        fadeOut: fo,
-        orig,
-        pitch: { semi: t.semi, vel: t.vel, voz: t.cuidarVoz },
-      };
-      made.push({ t, region: next });
-    }
+    const outById = await stretchTargetGroups(targets, {
+      isSong: false,
+      done,
+      labelFor: (gi, total) => (total > 1 ? `Procesando ${gi + 1} de ${total}…` : 'Cambiando tono y velocidad…'),
+    });
+    const made = targets.map((t) => outById.get(t.region.id)).filter(Boolean);
 
     let totalShifted = 0;
     let createdTracks = 0;
@@ -2614,88 +2719,50 @@ async function applySongPitch({ semi, vel, cuidarVoz }) {
   if (!entries.length) return;
   const done = busy('Cambiando tono y velocidad de la canción…');
   try {
-    const cache = new Map();
-    const replacements = new Map(); // old region id -> new region object
-    for (let idx = 0; idx < entries.length; idx++) {
-      const { track, region: r } = entries[idx];
+    const targets = [];
+    for (const { track, region: r } of entries) {
       const src = await resolveStretchSource(r);
-      const canCompose = src.fromOrig && (src.prevVel * vel) >= 0.15 && (src.prevVel * vel) <= 6;
+      const canCompose = src.fromBase && (src.prevVel * vel) >= 0.15 && (src.prevVel * vel) <= 6;
       const targetSemi = canCompose ? src.prevSemi + semi : semi;
       const targetVel = canCompose ? src.prevVel * vel : vel;
-      const baseName = restorePieces(r)[0]?.name || r.name;
-      const newStart = r.start / vel;
-
-      if (canCompose && src.origPiece && Math.abs(targetSemi) < 1e-4 && Math.abs(targetVel - 1) < 1e-4) {
-        const op = src.origPiece;
-        const fi = Math.min(op.length, (r.fadeIn || 0) / vel);
-        const fo = Math.min(op.length - fi, (r.fadeOut || 0) / vel);
-        const next = { ...clone(r), id: r.id, name: op.name || baseName, audioId: op.audioId, start: newStart,
-          offset: op.offset, length: op.length, fadeIn: fi, fadeOut: fo };
-        delete next.orig; delete next.pitch;
-        replacements.set(r.id, next);
-        continue;
-      }
-
       const srcAudioId = canCompose ? src.audioId : r.audioId;
       const srcOffset = canCompose ? src.offset : r.offset;
       const srcLength = canCompose ? src.length : r.length;
-      const buf = await engine.getBuffer(srcAudioId);
-      const sr = buf.sampleRate;
-      const segLen = Math.min(srcLength, Math.max(0.01, buf.duration - srcOffset));
-      const cKey = `${srcAudioId}|${Math.round(srcOffset * sr)}|${Math.round(segLen * sr)}|${targetSemi}|${targetVel.toFixed(5)}|${cuidarVoz ? 1 : 0}`;
-      let audioId, dur;
-      if (cache.has(cKey)) {
-        ({ audioId, dur } = cache.get(cKey));
-      } else {
-        const lbl = `Pista ${idx + 1} de ${entries.length} · ${track.name}`;
-        done.set(lbl, idx / entries.length);
-        const fin = await stretchAudioSegment(buf, srcOffset, segLen, {
-          semitonos: targetSemi,
-          velocidad: targetVel,
-          cuidarVoz,
-          onProgress: (prog) => {
-            const tot = (idx + prog) / entries.length;
-            done.set(`${lbl} · ${Math.round(tot * 100)} %`, tot);
-          },
-        });
-        audioId = uid();
-        dur = fin.duration;
-        const nm = makePitchName(baseName, targetSemi, targetVel);
-        engine.registerBuffer(audioId, fin);
-        await store.saveAudio(audioId, encodeWavFloat(fin), nm);
-        cache.set(cKey, { audioId, dur });
-      }
-
-      const fi = Math.min(dur, (r.fadeIn || 0) / vel);
-      const fo = Math.min(dur - fi, (r.fadeOut || 0) / vel);
-      const orig = canCompose && src.origPiece
-        ? makeOrig([{ ...src.origPiece, start: newStart }], newStart, -Infinity, Infinity, targetVel)
-        : makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, vel);
-      replacements.set(r.id, {
-        ...clone(r),
-        id: r.id,
-        name: makePitchName(baseName, targetSemi, targetVel),
-        audioId,
-        start: newStart,
-        offset: 0,
-        length: dur,
-        fadeIn: fi,
-        fadeOut: fo,
-        orig,
-        pitch: { semi: targetSemi, vel: targetVel, voz: cuidarVoz },
+      const returningBase = canCompose && Math.abs(targetSemi) < 1e-4 && Math.abs(targetVel - 1) < 1e-4;
+      targets.push({
+        track,
+        region: r,
+        srcAudioId,
+        srcOffset,
+        srcLength,
+        baseName: canCompose ? src.baseName : r.name,
+        hadOrig: canCompose ? src.hadOrig : !!r.orig,
+        prevVel: canCompose ? src.prevVel : 1,
+        semi: targetSemi,
+        vel: targetVel,
+        cuidarVoz,
+        useBase: canCompose,
+        returningBase,
       });
     }
+
+    const outById = await stretchTargetGroups(targets, {
+      isSong: true,
+      songVel: vel,
+      done,
+      labelFor: (gi, total, first) => `Pista ${gi + 1} de ${total} · ${first.track.name}`,
+    });
 
     const newBpm = Math.max(20, Math.min(400, Math.round(p.bpm * vel)));
     commit((proj) => {
       proj.bpm = newBpm;
       engine.bpm = newBpm;
       for (const track of proj.tracks) {
-        track.regions = track.regions.map((r) => replacements.get(r.id) || r);
+        track.regions = track.regions.map((r) => outById.get(r.id)?.region || r);
       }
     });
-    if (S.sel.regionId && replacements.has(S.sel.regionId)) S.sel.regionId = replacements.get(S.sel.regionId).id;
-    if (S.multi?.length) S.multi = S.multi.map((id) => replacements.get(id)?.id || id);
+    if (S.sel.regionId && outById.has(S.sel.regionId)) S.sel.regionId = outById.get(S.sel.regionId).region.id;
+    if (S.multi?.length) S.multi = S.multi.map((id) => outById.get(id)?.region.id || id);
     if (engine.startPos > 0) engine.startPos = engine.startPos / vel;
     done(); renderStudio(); tapFeedback();
     toast(`Canción lista (${newBpm} BPM) ✨ · ↶ para deshacer`);
@@ -2800,9 +2867,9 @@ function splitPieces(r, at) {
 // Así, aunque después la muevas, la cortes o la recortes, se puede volver al pedazo exacto del audio original.
 const ORIG_KEYS = ['audioId', 'name', 'start', 'offset', 'length', 'gain', 'fadeIn', 'fadeOut', 'fadeInShape', 'fadeOutShape'];
 function origPiece(r) { const o = {}; ORIG_KEYS.forEach((k) => { if (r[k] !== undefined) o[k] = r[k]; }); return o; }
-/** Entradas originales `{ piece, rate }` que corresponden a la ventana actual de `r`. */
+/** Entradas originales `{ piece, rate, relStart }` que corresponden a la ventana actual de `r`. */
 function restoreEntries(r) {
-  if (!r.orig) return [{ piece: origPiece(r), rate: 1 }];
+  if (!r.orig) return [{ piece: origPiece(r), rate: 1, relStart: 0 }];
   const W0 = r.orig.t0 + r.offset, W1 = W0 + r.length;      // su ventana, en el tiempo de cuando se horneó
   const out = [];
   for (const o of r.orig.pieces) {
@@ -2810,17 +2877,18 @@ function restoreEntries(r) {
     const oEnd = o.start + o.length / rate;
     const a = Math.max(W0, o.start), b = Math.min(W1, oEnd);
     if ((b - a) * rate < 0.002) continue;
-    const p = { ...o, start: r.start + (a - W0) * rate, offset: o.offset + (a - o.start) * rate, length: (b - a) * rate,
+    const relStart = a - W0;
+    const p = { ...o, start: r.start + relStart * rate, offset: o.offset + (a - o.start) * rate, length: (b - a) * rate,
       fadeIn: a > o.start + 1e-6 ? 0 : o.fadeIn || 0, fadeOut: b < oEnd - 1e-6 ? 0 : o.fadeOut || 0 };
     delete p.rate;
-    out.push({ piece: p, rate });
+    out.push({ piece: p, rate, relStart });
   }
   return out;
 }
 /** Los pedazos ORIGINALES (sin efectos) que corresponden a la ventana de tiempo de la región `r`, ya en su lugar actual. */
 function restorePieces(r) { return restoreEntries(r).map((e) => e.piece); }
-/** Lo que se guarda en `orig` al hornear un efecto sobre las regiones `rs`, recortado a [T0, T1] y con cambio de velocidad `multRate`. */
-function makeOrig(rs, t0, T0 = -Infinity, T1 = Infinity, multRate = 1) {
+/** Lo que se guarda en `orig` al hornear un efecto sobre las regiones `rs`, recortado a [T0, T1], con velocidad `multRate` y desplazamiento `outOffset`. */
+function makeOrig(rs, anchorStart, T0 = -Infinity, T1 = Infinity, multRate = 1, outOffset = 0) {
   const pieces = [];
   for (const r of rs) {
     const ra = Math.max(T0, r.start), rb = Math.min(T1, r.start + r.length);
@@ -2829,14 +2897,14 @@ function makeOrig(rs, t0, T0 = -Infinity, T1 = Infinity, multRate = 1) {
       ? { ...r, start: ra, offset: r.offset + (ra - r.start), length: rb - ra,
         fadeIn: ra > r.start + 1e-6 ? 0 : r.fadeIn || 0, fadeOut: rb < r.start + r.length - 1e-6 ? 0 : r.fadeOut || 0 }
       : r;
-    for (const { piece: p, rate: prevRate } of restoreEntries(sub)) {
+    for (const { piece: p, rate: prevRate, relStart } of restoreEntries(sub)) {
       const totalRate = prevRate * multRate;
-      const entry = { ...p, start: t0 + (p.start - t0) / multRate };
+      const entry = { ...p, start: anchorStart + ((sub.start - anchorStart) + relStart) / multRate };
       if (Math.abs(totalRate - 1) > 1e-6) entry.rate = totalRate;
       pieces.push(entry);
     }
   }
-  return { t0, pieces };
+  return { t0: anchorStart - outOffset, pieces };
 }
 /** Quita TODOS los efectos de las regiones: vuelven a su audio original (con su ganancia y fades de antes). */
 function removeRegionEffects(ids) {
@@ -2846,14 +2914,20 @@ function removeRegionEffects(ids) {
     return toast(old ? 'Ese efecto se puso antes de la v0.55 y no guardó su original: usa ↶ o vuelve a poner el audio' : 'Este pedazo no tiene efectos puestos');
   }
   if (engine.playing) stopPlayback();
-  const newIds = [];
+  const newIds = [], missingAudio = new Set();
   commit(() => list.forEach(({ track, region: r }) => {
-    const back = restorePieces(r).map((p) => ({ ...p, id: uid() }));
+    const back = restorePieces(r).map((p) => {
+      if (p.audioId && !engine.buffers.has(p.audioId)) missingAudio.add(p.audioId);
+      return { ...p, id: uid() };
+    });
     newIds.push(...back.map((b) => b.id));
     track.regions = [...track.regions.filter((x) => x.id !== r.id), ...back];
   }));
   if (newIds.length) { S.sel = { trackId: findRegion(newIds[0]).track.id, regionId: newIds[0] }; S.multi = newIds.length > 1 ? newIds : []; }
   renderStudio(); tapFeedback();
+  if (missingAudio.size) {
+    Promise.all([...missingAudio].map((aid) => engine.getBuffer(aid).catch(() => null))).then(() => renderStudio());
+  }
   toast(`Listo: ${list.length > 1 ? 'las regiones quedaron' : 'la región quedó'} como el original ✨ · ↶ para deshacer`);
 }
 /** Deja libre el tiempo [T0, T1] en una pista: lo que había ahí se recorta (lo de antes y lo de después se queda). */
