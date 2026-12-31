@@ -101,6 +101,7 @@ en el celular que en la compu.
 | `js/cutfx.js` | Efectos de corte "en su lugar" (reverse, frenón, trabado, bajo el agua…) |
 | `js/master.js` | Masterización (5 estilos) |
 | `js/comparar.js` | Antes y después al mismo volumen |
+| `js/estirar.js` / `js/estirar-worker.js` / `js/tono.js` | Cambio de tono y velocidad sin internet (Signalsmith Stretch 1.3.2 WASM, licencia MIT en `js/vendor/`) y vista previa en vivo |
 | `js/wordfx.js` | Pedir efectos con palabras |
 | `js/studio-worklet.js` | De-esser, espacio para la voz y limitador (muestra por muestra) |
 | `js/transiciones.js` | Subidas, golpes y bajadas hechas en la app |
@@ -132,6 +133,13 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.68 (31 dic 2026), rama `gemini/tono-y-velocidad` (saliendo de `reto/tono-y-velocidad`): **Tono y velocidad** (`js/estirar.js`, `js/estirar-worker.js`, `js/tono.js`, `js/vendor/signalsmith-stretch.js`).
+  - Motor: Signalsmith Stretch 1.3.2 WASM (licencia MIT guardada en `js/vendor/signalsmith-stretch.LICENSE.txt`), elegido tras compararlo con SoundTouchJS (WSOLA + LPC monofónico, MPL-2.0), Bungee (sin preservación de formantes en versión libre) y Rubber Band (GPL-2.0). Corre en Web Worker con progreso real en `busy(...)` y respaldo en hilo principal.
+  - En regiones (menú flotante › ⋮ › «Tono y velocidad», individual y selección múltiple): tono de −12 a +12 semitonos, velocidad de 50 % a 200 %, «Cuidar la voz» encendido de fábrica (`formantBase = 100 Hz`), botones `−`/`+` (≥ 44 px), doble toque / toque en valor para volver al original, vista previa en vivo dentro de la canción o «Solo», y aviso antes de aplicar si la región al crecer chocaría con otra («Recorrer lo que sigue» por defecto o «Pista nueva abajo», sin borrar audio).
+  - En toda la canción (⋮ › Proyecto › «Tono y velocidad de la canción»): ajusta todas las pistas, sus posiciones y el tempo (`bpm`) juntos sin desfasarse, con vista previa en vivo.
+  - `restorePieces` y `makeOrig` ahora guardan `rate` por pieza (sin `rate` = 1, compatible con proyectos anteriores): «Quitar efectos» devuelve el pedazo exacto del original aunque después muevan, corten o recorten la región. Volver a editar tono/velocidad parte del audio original limpio cuando está disponible, y volver a 0 st / 100 % recupera directamente el original. Todo se deshace con un solo ↶.
+  - Funciona 100 % sin internet (`sw.js` en `arcadia-v68`) y entra completo en el APK (`.github/workflows/apk.yml` copia `js/` entero; `apk/preparar.py` no quita nada de `assets/public/js/`).
+  - Probado en Chrome de escritorio: 27 de 27 pruebas en verde (`pruebas/tono_y_velocidad.py`, `pruebas/tono_y_velocidad_extra.py` y toda la suite), capturas revisadas a 412×900 y 360×740, y audio estéreo de 4 min a 44.1 kHz procesado en 12.2 s (19.7× tiempo real) con la pantalla a 59.7 fps. Falta probar en el Samsung S25 Ultra real, con audífonos Bluetooth reales y compilación/instalación del APK.
 - 31 dic 2026, rama `harness/antigravity`: preparación para que Antigravity (Gemini) trabaje aquí con las mismas reglas que Claude. No
   cambia la app. Probado con `pruebas/frenos_antigravity.py`, con pedidos simulados; falta verlo dentro de Antigravity, cuya
   documentación no aclara si los agentes remotos corren `hooks.json`. Por eso también están los frenos de git.

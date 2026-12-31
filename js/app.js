@@ -14,6 +14,7 @@ import { MASTER_PRESETS, defaultMastering } from './master.js';
 import { Comparador, opciones } from './comparar.js';
 import { TRANSITIONS, makeTransition } from './transiciones.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
+import { pitchTag, fmtSemi, fmtVel, fmtDur, makePitchName, stretchAudioSegment, detectOverlaps, settleWithoutOverlap, TonoPreview } from './tono.js';
 
 // =====================================================================
 // Constantes y utilidades
@@ -37,7 +38,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.67';
+const VERSION = '0.68';
 const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -252,9 +253,15 @@ document.addEventListener('click', (e) => { const b = e.target.closest('[data-so
 function busy(msg) {
   const el = document.createElement('div');
   el.className = 'busy';
-  el.innerHTML = `<div style="text-align:center"><div class="spinner"></div>${esc(msg)}</div>`;
+  el.innerHTML = `<div class="busy-box"><div class="spinner"></div><div class="busy-msg">${esc(msg)}</div><div class="busy-bar hidden"><i></i></div></div>`;
   document.body.appendChild(el);
-  return () => el.remove();
+  const msgEl = el.querySelector('.busy-msg'), bar = el.querySelector('.busy-bar'), fill = bar.querySelector('i');
+  const done = () => el.remove();
+  done.set = (text, pct = null) => {
+    if (text != null) msgEl.textContent = text;
+    if (pct != null) { bar.classList.remove('hidden'); fill.style.transform = `scaleX(${clamp(pct, 0, 1)})`; }
+  };
+  return done;
 }
 
 let sheetRender = null;
@@ -1919,6 +1926,7 @@ function openMore() {
   $('#rmore').innerHTML = `
     <button data-more="gain">${icon('ic-volume', 'sm')}<span>Ganancia</span><em>${single ? fmtDb(toDb(findRegion(ids[0]).region.gain ?? 1)) : ''}</em><i>›</i></button>
     <button data-more="fade"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 19 9 6h6l6 13"/></svg><span>Fade</span><i>›</i></button>
+    <button data-more="tono"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg><span>Tono y velocidad</span><em>${single ? esc(pitchTag(findRegion(ids[0]).region.pitch)) : ''}</em><i>›</i></button>
     ${sameTrack ? `<button data-more="join"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6v12M20 6v12M8 12h8M13 9l3 3-3 3M11 9l-3 3 3 3"/></svg><span>Unir</span><i></i></button>` : ''}
     <button data-more="univerb">${icon('ic-sparkle', 'sm')}<span>Univerb</span><em>Reverb</em><i>›</i></button>
     <button data-more="entrecortado"><svg class="i sm" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2"/></svg><span>Entrecortado</span><em>Tremolo + RV</em><i></i></button>
@@ -1967,6 +1975,7 @@ $('#rmore').addEventListener('click', (e) => {
   else if (k === 'copyfree') copyRegion();
   else if (k === 'gain') openPanel('gain');
   else if (k === 'fade') openPanel('fade');
+  else if (k === 'tono') regionPitchSheet(selectedIds());
   else if (k === 'join') joinRegions(selectedIds());
   else if (k === 'entrecortado') applyRegionPreset('Entrecortado', selectedIds());
   else if (k === 'univerb') univerbSheet(selectedIds());
@@ -2056,8 +2065,10 @@ async function applyRegionPreset(name, ids, custom) {
       engine.registerBuffer(id, fin);
       await store.saveAudio(id, encodeWavFloat(fin), nm);
       const base = restorePieces(r)[0]?.name || r.name;
-      made.push({ f, region: { ...clone(r), id: uid(), name: `${base} · ${name}`, audioId: id, offset: 0, length: fin.duration, gain: 1, fadeIn: 0, fadeOut: 0,
-        orig: makeOrig([r], r.start) } });
+      const reg = { ...clone(r), id: uid(), name: `${base} · ${name}`, audioId: id, offset: 0, length: fin.duration, gain: 1, fadeIn: 0, fadeOut: 0,
+        orig: makeOrig([r], r.start) };
+      delete reg.pitch;
+      made.push({ f, region: reg });
     }
     commit(() => made.forEach(({ f, region }) => {
       f.track.regions = [...clearRange(f.track.regions.filter((x) => x.id !== f.region.id), region.start, region.start + region.length), region];
@@ -2093,6 +2104,604 @@ function univerbSheet(ids) {
       }
     };
   });
+}
+
+// ---------- Tono y velocidad (región y canción completa) ----------
+/** Si la región ya pasó por Tono y velocidad y conservamos su original limpio, parte de ahí para no degradar dos veces. */
+async function resolveStretchSource(r) {
+  if (r.pitch && r.orig) {
+    const pieces = restorePieces(r);
+    if (pieces.length === 1) {
+      const p = pieces[0];
+      const buf = await engine.getBuffer(p.audioId).catch(() => null);
+      if (buf) {
+        return { fromOrig: true, origPiece: p, audioId: p.audioId, offset: p.offset, length: p.length,
+          prevSemi: r.pitch.semi || 0, prevVel: r.pitch.vel || 1, prevVoz: r.pitch.voz !== false };
+      }
+    }
+  }
+  return { fromOrig: false, origPiece: null, audioId: r.audioId, offset: r.offset, length: r.length,
+    prevSemi: 0, prevVel: 1, prevVoz: true };
+}
+
+function pitchStepperField(label, id, min, max, step, value, shown, defVal) {
+  return `<div class="tn-field">
+    <div class="tn-top">
+      <label for="tn-in-${id}">${label}</label>
+      <button type="button" class="tn-val ${value !== defVal ? 'changed' : ''}" data-reset="${id}" data-show="${id}" aria-label="Restablecer ${label}">${shown}</button>
+    </div>
+    <div class="tn-row">
+      <button type="button" class="tn-step" data-step="${id}" data-delta="${-step}" aria-label="Bajar ${label}">−</button>
+      <input id="tn-in-${id}" type="range" data-range="${id}" min="${min}" max="${max}" step="${step}" value="${value}">
+      <button type="button" class="tn-step" data-step="${id}" data-delta="${step}" aria-label="Subir ${label}">+</button>
+    </div>
+  </div>`;
+}
+
+/** Conecta controles deslizantes con − / +, doble toque para volver al valor original y aviso en vivo. */
+function bindPitchControls(el, defs, onChange) {
+  for (const [id, cfg] of Object.entries(defs)) {
+    const inp = el.querySelector(`[data-range="${id}"]`);
+    if (!inp) continue;
+    const applyVal = (v) => {
+      const nv = clamp(Math.round(v), cfg.min, cfg.max);
+      inp.value = nv;
+      paintRanges(inp.parentElement);
+      onChange(id, nv);
+    };
+    inp.addEventListener('input', () => onChange(id, clamp(Math.round(parseFloat(inp.value) || cfg.def), cfg.min, cfg.max)));
+    inp.addEventListener('change', () => onChange(id, clamp(Math.round(parseFloat(inp.value) || cfg.def), cfg.min, cfg.max)));
+    // Doble toque en la barra (funciona tanto con ratón como con dedo en celular)
+    let lastTap = 0;
+    inp.addEventListener('pointerdown', () => {
+      const now = Date.now();
+      if (now - lastTap < 320) { applyVal(cfg.def); tapFeedback(); lastTap = 0; }
+      else lastTap = now;
+    });
+    inp.addEventListener('dblclick', () => { applyVal(cfg.def); tapFeedback(); });
+    el.querySelectorAll(`[data-step="${id}"]`).forEach((btn) => {
+      btn.addEventListener('click', () => { applyVal(parseFloat(inp.value) + parseFloat(btn.dataset.delta)); tapFeedback(); });
+    });
+    const rst = el.querySelector(`[data-reset="${id}"]`);
+    if (rst) rst.addEventListener('click', () => { if (parseFloat(inp.value) !== cfg.def) { applyVal(cfg.def); tapFeedback(); } });
+  }
+}
+
+/** Hoja «Tono y velocidad» para una o varias regiones seleccionadas. */
+async function regionPitchSheet(ids) {
+  const list = ids.map((id) => findRegion(id)).filter((f) => f && engine.buffers.has(f.region.audioId));
+  if (!list.length) return;
+  if (engine.playing) stopPlayback();
+  const sources = await Promise.all(list.map((f) => resolveStretchSource(f.region)));
+  const allOrig = sources.every((s) => s.fromOrig);
+  const samePitch = allOrig && sources.every((s) => s.prevSemi === sources[0].prevSemi
+    && Math.round(s.prevVel * 100) === Math.round(sources[0].prevVel * 100)
+    && s.prevVoz === sources[0].prevVoz);
+  const relative = !samePitch;
+  const st = {
+    semi: samePitch ? clamp(Math.round(sources[0].prevSemi), -12, 12) : 0,
+    velPct: samePitch ? clamp(Math.round(sources[0].prevVel * 100), 50, 200) : 100,
+    cuidarVoz: samePitch ? sources[0].prevVoz : true,
+    overlapMode: 'shift', // 'shift' = recorrer las que siguen, 'newtrack' = pista nueva abajo
+    solo: false,
+  };
+  const preview = new TonoPreview(engine);
+  const tellPhone = () => engine.onstate && engine.onstate(preview.sonando);
+  let frame = 0, deb = 0, preparing = false;
+
+  const buildTargets = () => list.map((f, i) => {
+    const s = sources[i], vel = st.velPct / 100;
+    const canCompose = relative && s.fromOrig && (s.prevVel * vel) >= 0.15 && (s.prevVel * vel) <= 6;
+    const targetSemi = relative ? (canCompose ? s.prevSemi + st.semi : st.semi) : st.semi;
+    const targetVel = relative ? (canCompose ? s.prevVel * vel : vel) : vel;
+    const useOrig = (!relative && s.fromOrig) || canCompose;
+    return {
+      trackId: f.track.id,
+      track: f.track,
+      region: f.region,
+      srcAudioId: useOrig ? s.audioId : f.region.audioId,
+      srcOffset: useOrig ? s.offset : f.region.offset,
+      srcLength: useOrig ? s.length : f.region.length,
+      prevVel: useOrig ? s.prevVel : 1,
+      semi: targetSemi,
+      vel: targetVel,
+      cuidarVoz: st.cuidarVoz,
+      useOrig,
+      origPiece: useOrig ? s.origPiece : null,
+      newLength: (useOrig ? s.length : f.region.length) / targetVel,
+    };
+  });
+
+  const curDurTotal = list.reduce((a, f) => a + f.region.length, 0);
+  const title = list.length > 1 ? `Tono y velocidad · ${list.length} regiones` : 'Tono y velocidad';
+
+  openSheet((el) => {
+    el.innerHTML = sheetHead(title) + `<div class="sheet-body">
+      ${pitchStepperField('Tono', 'tn-semi', -12, 12, 1, st.semi, fmtSemi(st.semi), 0)}
+      ${pitchStepperField('Velocidad', 'tn-vel', 50, 200, 1, st.velPct, fmtVel(st.velPct), 100)}
+      <button type="button" class="sheet-item tn-switch" data-a="tn-voz" role="switch" aria-checked="${st.cuidarVoz}">
+        <span><b>Cuidar la voz</b><small>Evita el efecto ardilla o monstruo al cambiar el tono</small></span>
+        <span class="switch ${st.cuidarVoz ? 'on' : ''}"></span>
+      </button>
+      <div class="tn-card">
+        <div class="tn-stat"><span>${list.length > 1 ? 'Duración total' : 'Duración'}</span><b data-tn-dur></b></div>
+        ${allOrig ? '<div class="tn-note">Parte de tu audio original para conservar la máxima calidad.</div>' : '<div class="tn-note">Doble toque en una barra o toca su número para volver al original.</div>'}
+      </div>
+      <div class="tn-warn hidden" data-tn-warn>
+        <p data-tn-wmsg></p>
+        <div class="cmp-ways">
+          <button type="button" data-ov="shift" class="on">Recorrer lo que sigue</button>
+          <button type="button" data-ov="newtrack">Pista nueva abajo</button>
+        </div>
+      </div>
+      <div class="tn-prev">
+        <button type="button" class="tn-play" data-a="tn-play">${icon('ic-play', 'sm')}<span>Escuchar</span></button>
+        <div class="tn-mid">
+          <div class="tn-status" data-tn-pst>Dentro de la canción</div>
+          <div class="cmp-line"><i data-tn-bar></i></div>
+        </div>
+        <button type="button" class="tn-solo" data-a="tn-solo" aria-pressed="false">Solo</button>
+      </div>
+      <button type="button" class="btn primary tn-ok" data-a="tn-ok">Aplicar</button>
+    </div>`;
+
+    const bar = el.querySelector('[data-tn-bar]');
+    const runBar = () => {
+      if (bar) bar.style.transform = `scaleX(${preview.largo ? preview.avance / preview.largo : 0})`;
+      if (preview.sonando) frame = requestAnimationFrame(runBar);
+    };
+
+    const paint = () => {
+      const semiEl = el.querySelector('[data-show="tn-semi"]');
+      const velEl = el.querySelector('[data-show="tn-vel"]');
+      semiEl.textContent = fmtSemi(st.semi); semiEl.classList.toggle('changed', st.semi !== 0);
+      velEl.textContent = fmtVel(st.velPct); velEl.classList.toggle('changed', st.velPct !== 100);
+      const vz = el.querySelector('[data-a="tn-voz"]');
+      vz.setAttribute('aria-checked', String(st.cuidarVoz));
+      vz.querySelector('.switch').classList.toggle('on', st.cuidarVoz);
+
+      const targets = buildTargets();
+      const newDur = targets.reduce((a, t) => a + t.newLength, 0);
+      const diff = newDur - curDurTotal;
+      el.querySelector('[data-tn-dur]').textContent = Math.abs(diff) < 0.05
+        ? `${fmtDur(curDurTotal)} (igual)`
+        : `${fmtDur(curDurTotal)} → ${fmtDur(newDur)} (${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} s)`;
+
+      const hits = detectOverlaps(targets);
+      const warn = el.querySelector('[data-tn-warn]');
+      warn.classList.toggle('hidden', !hits.length);
+      if (hits.length) {
+        const nm = hits.length === 1 ? `«${hits[0].region.name}»` : `${hits.length} regiones`;
+        el.querySelector('[data-tn-wmsg]').textContent = `Al alargarse, chocaría con ${nm} en esta pista. No se borra nada: elige cómo acomodarlo.`;
+        warn.querySelectorAll('[data-ov]').forEach((b) => b.classList.toggle('on', b.dataset.ov === st.overlapMode));
+      }
+
+      const pb = el.querySelector('[data-a="tn-play"]');
+      pb.classList.toggle('on', preview.sonando);
+      pb.querySelector('use').setAttribute('href', preview.sonando ? '#ic-pause' : '#ic-play');
+      pb.querySelector('span').textContent = preparing ? 'Preparando…' : preview.sonando ? 'Pausar' : 'Escuchar';
+      const sb = el.querySelector('[data-a="tn-solo"]');
+      sb.classList.toggle('on', st.solo); sb.setAttribute('aria-pressed', String(st.solo));
+      el.querySelector('[data-tn-pst]').textContent = preparing
+        ? 'Preparando vista previa…'
+        : preview.sonando
+          ? `${st.solo ? 'Solo' : 'En la canción'} · ${fmtTime(preview.desde)}–${fmtTime(preview.desde + preview.largo)}`
+          : (st.solo ? 'Solo esta región' : 'Dentro de la canción');
+
+      const backToOrig = !relative && st.semi === 0 && st.velPct === 100;
+      el.querySelector('[data-a="tn-ok"]').textContent = backToOrig
+        ? 'Volver al audio original'
+        : list.length > 1 ? `Aplicar a ${list.length} regiones` : 'Aplicar a la región';
+    };
+
+    const startPrev = async () => {
+      preparing = true; paint();
+      try {
+        const ok = await preview.prepararRegion(S.project, buildTargets(), engine.position, st.solo);
+        preparing = false;
+        if (!ok || !el.isConnected) return;
+        preview.tocar();
+        cancelAnimationFrame(frame); paint(); runBar(); tellPhone();
+      } catch (err) {
+        console.error(err); preparing = false; paint(); toast('No se pudo preparar la vista previa');
+      }
+    };
+    const stopPrev = () => {
+      clearTimeout(deb);
+      const was = preview.sonando;
+      preview.parar(); cancelAnimationFrame(frame); preparing = false;
+      if (el.isConnected) paint();
+      if (was) tellPhone();
+    };
+    const onParamChanged = () => {
+      const was = preview.sonando || preparing;
+      preview.invalidar();
+      if (preview.sonando) { preview.parar(); cancelAnimationFrame(frame); }
+      paint();
+      if (was) { clearTimeout(deb); deb = setTimeout(() => { if (el.isConnected) startPrev(); }, 260); }
+    };
+
+    bindPitchControls(el, {
+      'tn-semi': { min: -12, max: 12, def: 0 },
+      'tn-vel': { min: 50, max: 200, def: 100 },
+    }, (id, v) => {
+      if (id === 'tn-semi') st.semi = v;
+      else st.velPct = v;
+      onParamChanged();
+    });
+
+    el.onclick = (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const ov = e.target.closest('[data-ov]');
+      if (ov) { st.overlapMode = ov.dataset.ov; tapFeedback(); paint(); return; }
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'tn-voz') { st.cuidarVoz = !st.cuidarVoz; tapFeedback(); onParamChanged(); }
+      else if (a === 'tn-solo') { st.solo = !st.solo; tapFeedback(); onParamChanged(); }
+      else if (a === 'tn-play') { preview.sonando || preparing ? stopPrev() : startPrev(); }
+      else if (a === 'tn-ok') {
+        const targets = buildTargets();
+        const unchanged = targets.every((t, i) => {
+          const r = list[i].region;
+          const sameS = Math.abs(t.semi - (t.useOrig ? sources[i].prevSemi : 0)) < 1e-4;
+          const sameV = Math.abs(t.vel - (t.useOrig ? sources[i].prevVel : 1)) < 1e-4;
+          const sameZ = t.semi === 0 || t.cuidarVoz === (t.useOrig ? sources[i].prevVoz : true);
+          return sameS && sameV && sameZ && !(!relative && r.pitch && st.semi === 0 && st.velPct === 100);
+        });
+        if (unchanged) { toast('Mueve el tono o la velocidad para aplicar un cambio'); return; }
+        closeSheet();
+        applyRegionPitch(targets, st.overlapMode);
+      }
+    };
+    paint();
+  });
+  sheetLeave = () => {
+    clearTimeout(deb); cancelAnimationFrame(frame);
+    const was = preview.sonando; preview.destruir(); if (was) tellPhone();
+  };
+}
+
+/** Aplica Tono y velocidad a las regiones elegidas en un solo paso deshacible (↶). */
+async function applyRegionPitch(targets, overlapMode = 'shift') {
+  if (!targets.length) return;
+  if (engine.playing) stopPlayback();
+  const done = busy('Cambiando tono y velocidad…');
+  try {
+    const cache = new Map();
+    const made = [];
+    for (let idx = 0; idx < targets.length; idx++) {
+      const t = targets[idx], r = t.region;
+      const baseName = restorePieces(r)[0]?.name || r.name;
+      const returningOrig = t.useOrig && t.origPiece && Math.abs(t.semi) < 1e-4 && Math.abs(t.vel - 1) < 1e-4;
+      if (returningOrig) {
+        const op = t.origPiece;
+        const len = op.length;
+        const fi = Math.min(len, (r.fadeIn || 0) * t.prevVel);
+        const fo = Math.min(len - fi, (r.fadeOut || 0) * t.prevVel);
+        const next = { ...clone(r), id: r.id, name: op.name || baseName, audioId: op.audioId, offset: op.offset, length: len,
+          fadeIn: fi, fadeOut: fo };
+        delete next.orig; delete next.pitch;
+        made.push({ t, region: next });
+        continue;
+      }
+
+      const buf = await engine.getBuffer(t.srcAudioId);
+      const sr = buf.sampleRate;
+      const segLen = Math.min(t.srcLength, Math.max(0.01, buf.duration - t.srcOffset));
+      const cKey = `${t.srcAudioId}|${Math.round(t.srcOffset * sr)}|${Math.round(segLen * sr)}|${t.semi}|${t.vel.toFixed(5)}|${t.cuidarVoz ? 1 : 0}`;
+      let audioId, dur;
+      if (cache.has(cKey)) {
+        ({ audioId, dur } = cache.get(cKey));
+      } else {
+        const label = targets.length > 1 ? `Procesando ${idx + 1} de ${targets.length}…` : 'Cambiando tono y velocidad…';
+        done.set(label, idx / targets.length);
+        const fin = await stretchAudioSegment(buf, t.srcOffset, segLen, {
+          semitonos: t.semi,
+          velocidad: t.vel,
+          cuidarVoz: t.cuidarVoz,
+          onProgress: (p) => {
+            const tot = (idx + p) / targets.length;
+            done.set(`${label} ${Math.round(tot * 100)} %`, tot);
+          },
+        });
+        audioId = uid();
+        dur = fin.duration;
+        const nm = makePitchName(baseName, t.semi, t.vel);
+        engine.registerBuffer(audioId, fin);
+        await store.saveAudio(audioId, encodeWavFloat(fin), nm);
+        cache.set(cKey, { audioId, dur });
+      }
+
+      const scaleFade = t.prevVel / t.vel;
+      const fi = Math.min(dur, (r.fadeIn || 0) * scaleFade);
+      const fo = Math.min(dur - fi, (r.fadeOut || 0) * scaleFade);
+      const orig = t.useOrig && t.origPiece
+        ? makeOrig([{ ...t.origPiece, start: r.start }], r.start, -Infinity, Infinity, t.vel)
+        : makeOrig([r], r.start, -Infinity, Infinity, t.vel);
+      const next = {
+        ...clone(r),
+        id: r.id,
+        name: makePitchName(baseName, t.semi, t.vel),
+        audioId,
+        offset: 0,
+        length: dur,
+        fadeIn: fi,
+        fadeOut: fo,
+        orig,
+        pitch: { semi: t.semi, vel: t.vel, voz: t.cuidarVoz },
+      };
+      made.push({ t, region: next });
+    }
+
+    let totalShifted = 0;
+    let createdTracks = 0;
+    const hitIds = new Set(detectOverlaps(targets).map((h) => h.track.id));
+    commit((p) => {
+      const byTrack = new Map();
+      for (const m of made) {
+        if (!byTrack.has(m.t.track)) byTrack.set(m.t.track, []);
+        byTrack.get(m.t.track).push(m);
+      }
+      for (const [track, items] of byTrack) {
+        const oldIds = new Set(items.map((m) => m.t.region.id));
+        const rest = track.regions.filter((x) => !oldIds.has(x.id));
+        if (overlapMode === 'newtrack' && hitIds.has(track.id)) {
+          track.regions = rest;
+          const nt = trackLike(track);
+          nt.name = `${track.name} · tono`;
+          const touched = new Set(items.map((m) => m.region.id));
+          nt.regions = settleWithoutOverlap(items.map((m) => m.region), touched).regions;
+          const pos = p.tracks.indexOf(track);
+          p.tracks.splice(pos + 1, 0, nt);
+          createdTracks++;
+        } else {
+          const touched = new Set(items.map((m) => m.region.id));
+          const res = settleWithoutOverlap([...rest, ...items.map((m) => m.region)], touched);
+          track.regions = res.regions;
+          totalShifted += res.shifted;
+        }
+      }
+    });
+
+    const firstReg = findRegion(made[0].region.id);
+    if (firstReg) S.sel = { trackId: firstReg.track.id, regionId: firstReg.region.id };
+    S.multi = made.length > 1 ? made.map((m) => m.region.id) : [];
+    done(); renderStudio(); tapFeedback();
+    if (createdTracks) {
+      toast('Tono y velocidad listos ✨ · se movió a una pista nueva abajo para no encimar audio · ↶ para deshacer');
+    } else if (totalShifted) {
+      toast(`Tono y velocidad listos ✨ · se ${totalShifted === 1 ? 'recorrió 1 región' : `recorrieron ${totalShifted} regiones`} a la derecha · ↶ para deshacer`);
+    } else {
+      toast(`Tono y velocidad listos en ${made.length > 1 ? made.length + ' regiones' : 'la región'} ✨ · ↶ para deshacer`);
+    }
+  } catch (err) {
+    console.error(err); done(); toast('No se pudo cambiar el tono o la velocidad');
+  }
+}
+
+/** Hoja «Tono y velocidad de la canción» (todas las pistas + tempo juntos). */
+function songPitchSheet() {
+  const p = S.project;
+  const allRegs = p.tracks.flatMap((t) => t.regions.filter((r) => engine.buffers.has(r.audioId)));
+  if (!allRegs.length) { toast('Agrega al menos un audio antes de cambiar la canción'); return; }
+  if (engine.playing) stopPlayback();
+  const trackCount = p.tracks.filter((t) => t.regions.some((r) => engine.buffers.has(r.audioId))).length;
+  const origDur = projectEnd(p);
+  const st = { semi: 0, velPct: 100, cuidarVoz: true };
+  const preview = new TonoPreview(engine);
+  const tellPhone = () => engine.onstate && engine.onstate(preview.sonando);
+  let frame = 0, deb = 0, preparing = false;
+
+  openSheet((el) => {
+    el.innerHTML = sheetHead('Tono y velocidad de la canción') + `<div class="sheet-body">
+      ${pitchStepperField('Tono de toda la canción', 'tc-semi', -12, 12, 1, st.semi, fmtSemi(st.semi), 0)}
+      ${pitchStepperField('Velocidad', 'tc-vel', 50, 200, 1, st.velPct, fmtVel(st.velPct), 100)}
+      <button type="button" class="sheet-item tn-switch" data-a="tc-voz" role="switch" aria-checked="${st.cuidarVoz}">
+        <span><b>Cuidar la voz</b><small>Mantiene las voces naturales al subir o bajar el tono</small></span>
+        <span class="switch ${st.cuidarVoz ? 'on' : ''}"></span>
+      </button>
+      <div class="tn-card">
+        <div class="tn-stat"><span>Tempo</span><b data-tc-bpm></b></div>
+        <div class="tn-stat"><span>Duración</span><b data-tc-dur></b></div>
+        <div class="tn-note">Se ajustan juntas ${trackCount === 1 ? '1 pista' : `las ${trackCount} pistas`} (${allRegs.length} ${allRegs.length === 1 ? 'región' : 'regiones'}) sin desfasarse.</div>
+      </div>
+      <div class="tn-prev">
+        <button type="button" class="tn-play" data-a="tc-play">${icon('ic-play', 'sm')}<span>Escuchar</span></button>
+        <div class="tn-mid">
+          <div class="tn-status" data-tc-pst>Escucha un pedazo antes de aplicar</div>
+          <div class="cmp-line"><i data-tc-bar></i></div>
+        </div>
+      </div>
+      <button type="button" class="btn primary tn-ok" data-a="tc-ok">Aplicar a toda la canción</button>
+    </div>`;
+
+    const bar = el.querySelector('[data-tc-bar]');
+    const runBar = () => {
+      if (bar) bar.style.transform = `scaleX(${preview.largo ? preview.avance / preview.largo : 0})`;
+      if (preview.sonando) frame = requestAnimationFrame(runBar);
+    };
+
+    const paint = () => {
+      const semiEl = el.querySelector('[data-show="tc-semi"]');
+      const velEl = el.querySelector('[data-show="tc-vel"]');
+      semiEl.textContent = fmtSemi(st.semi); semiEl.classList.toggle('changed', st.semi !== 0);
+      velEl.textContent = fmtVel(st.velPct); velEl.classList.toggle('changed', st.velPct !== 100);
+      const vz = el.querySelector('[data-a="tc-voz"]');
+      vz.setAttribute('aria-checked', String(st.cuidarVoz));
+      vz.querySelector('.switch').classList.toggle('on', st.cuidarVoz);
+
+      const vel = st.velPct / 100;
+      const newBpm = Math.max(20, Math.min(400, Math.round(p.bpm * vel)));
+      el.querySelector('[data-tc-bpm]').textContent = newBpm === p.bpm ? `${p.bpm} BPM (igual)` : `${p.bpm} → ${newBpm} BPM`;
+      el.querySelector('[data-tc-dur]').textContent = st.velPct === 100 ? `${fmtDur(origDur)} (igual)` : `${fmtDur(origDur)} → ${fmtDur(origDur / vel)}`;
+
+      const pb = el.querySelector('[data-a="tc-play"]');
+      pb.classList.toggle('on', preview.sonando);
+      pb.querySelector('use').setAttribute('href', preview.sonando ? '#ic-pause' : '#ic-play');
+      pb.querySelector('span').textContent = preparing ? 'Preparando…' : preview.sonando ? 'Pausar' : 'Escuchar';
+      el.querySelector('[data-tc-pst]').textContent = preparing
+        ? 'Preparando vista previa…'
+        : preview.sonando
+          ? `Vista previa · ${fmtTime(preview.desde)} a ${fmtTime(preview.desde + preview.largo)}`
+          : 'Escucha un pedazo antes de aplicar';
+    };
+
+    const startPrev = async () => {
+      preparing = true; paint();
+      try {
+        const ok = await preview.prepararCancion(p, engine.position, { semitonos: st.semi, velocidad: st.velPct / 100, cuidarVoz: st.cuidarVoz });
+        preparing = false;
+        if (!ok || !el.isConnected) return;
+        preview.tocar();
+        cancelAnimationFrame(frame); paint(); runBar(); tellPhone();
+      } catch (err) {
+        console.error(err); preparing = false; paint(); toast('No se pudo preparar la vista previa');
+      }
+    };
+    const stopPrev = () => {
+      clearTimeout(deb);
+      const was = preview.sonando;
+      preview.parar(); cancelAnimationFrame(frame); preparing = false;
+      if (el.isConnected) paint();
+      if (was) tellPhone();
+    };
+    const onParamChanged = () => {
+      const was = preview.sonando || preparing;
+      preview.invalidar();
+      if (preview.sonando) { preview.parar(); cancelAnimationFrame(frame); }
+      paint();
+      if (was) { clearTimeout(deb); deb = setTimeout(() => { if (el.isConnected) startPrev(); }, 260); }
+    };
+
+    bindPitchControls(el, {
+      'tc-semi': { min: -12, max: 12, def: 0 },
+      'tc-vel': { min: 50, max: 200, def: 100 },
+    }, (id, v) => {
+      if (id === 'tc-semi') st.semi = v;
+      else st.velPct = v;
+      onParamChanged();
+    });
+
+    el.onclick = (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'tc-voz') { st.cuidarVoz = !st.cuidarVoz; tapFeedback(); onParamChanged(); }
+      else if (a === 'tc-play') { preview.sonando || preparing ? stopPrev() : startPrev(); }
+      else if (a === 'tc-ok') {
+        if (st.semi === 0 && st.velPct === 100) { toast('Mueve el tono o la velocidad para aplicar un cambio'); return; }
+        closeSheet();
+        applySongPitch({ semi: st.semi, vel: st.velPct / 100, cuidarVoz: st.cuidarVoz });
+      }
+    };
+    paint();
+  });
+  sheetLeave = () => {
+    clearTimeout(deb); cancelAnimationFrame(frame);
+    const was = preview.sonando; preview.destruir(); if (was) tellPhone();
+  };
+}
+
+/** Aplica Tono y velocidad a TODAS las pistas y al tempo de la canción en un solo commit (un toque de ↶). */
+async function applySongPitch({ semi, vel, cuidarVoz }) {
+  const p = S.project;
+  if (!p) return;
+  if (engine.playing) stopPlayback();
+  const entries = [];
+  for (const track of p.tracks) {
+    for (const region of track.regions) {
+      if (engine.buffers.has(region.audioId)) entries.push({ track, region });
+    }
+  }
+  if (!entries.length) return;
+  const done = busy('Cambiando tono y velocidad de la canción…');
+  try {
+    const cache = new Map();
+    const replacements = new Map(); // old region id -> new region object
+    for (let idx = 0; idx < entries.length; idx++) {
+      const { track, region: r } = entries[idx];
+      const src = await resolveStretchSource(r);
+      const canCompose = src.fromOrig && (src.prevVel * vel) >= 0.15 && (src.prevVel * vel) <= 6;
+      const targetSemi = canCompose ? src.prevSemi + semi : semi;
+      const targetVel = canCompose ? src.prevVel * vel : vel;
+      const baseName = restorePieces(r)[0]?.name || r.name;
+      const newStart = r.start / vel;
+
+      if (canCompose && src.origPiece && Math.abs(targetSemi) < 1e-4 && Math.abs(targetVel - 1) < 1e-4) {
+        const op = src.origPiece;
+        const fi = Math.min(op.length, (r.fadeIn || 0) / vel);
+        const fo = Math.min(op.length - fi, (r.fadeOut || 0) / vel);
+        const next = { ...clone(r), id: r.id, name: op.name || baseName, audioId: op.audioId, start: newStart,
+          offset: op.offset, length: op.length, fadeIn: fi, fadeOut: fo };
+        delete next.orig; delete next.pitch;
+        replacements.set(r.id, next);
+        continue;
+      }
+
+      const srcAudioId = canCompose ? src.audioId : r.audioId;
+      const srcOffset = canCompose ? src.offset : r.offset;
+      const srcLength = canCompose ? src.length : r.length;
+      const buf = await engine.getBuffer(srcAudioId);
+      const sr = buf.sampleRate;
+      const segLen = Math.min(srcLength, Math.max(0.01, buf.duration - srcOffset));
+      const cKey = `${srcAudioId}|${Math.round(srcOffset * sr)}|${Math.round(segLen * sr)}|${targetSemi}|${targetVel.toFixed(5)}|${cuidarVoz ? 1 : 0}`;
+      let audioId, dur;
+      if (cache.has(cKey)) {
+        ({ audioId, dur } = cache.get(cKey));
+      } else {
+        const lbl = `Pista ${idx + 1} de ${entries.length} · ${track.name}`;
+        done.set(lbl, idx / entries.length);
+        const fin = await stretchAudioSegment(buf, srcOffset, segLen, {
+          semitonos: targetSemi,
+          velocidad: targetVel,
+          cuidarVoz,
+          onProgress: (prog) => {
+            const tot = (idx + prog) / entries.length;
+            done.set(`${lbl} · ${Math.round(tot * 100)} %`, tot);
+          },
+        });
+        audioId = uid();
+        dur = fin.duration;
+        const nm = makePitchName(baseName, targetSemi, targetVel);
+        engine.registerBuffer(audioId, fin);
+        await store.saveAudio(audioId, encodeWavFloat(fin), nm);
+        cache.set(cKey, { audioId, dur });
+      }
+
+      const fi = Math.min(dur, (r.fadeIn || 0) / vel);
+      const fo = Math.min(dur - fi, (r.fadeOut || 0) / vel);
+      const orig = canCompose && src.origPiece
+        ? makeOrig([{ ...src.origPiece, start: newStart }], newStart, -Infinity, Infinity, targetVel)
+        : makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, vel);
+      replacements.set(r.id, {
+        ...clone(r),
+        id: r.id,
+        name: makePitchName(baseName, targetSemi, targetVel),
+        audioId,
+        start: newStart,
+        offset: 0,
+        length: dur,
+        fadeIn: fi,
+        fadeOut: fo,
+        orig,
+        pitch: { semi: targetSemi, vel: targetVel, voz: cuidarVoz },
+      });
+    }
+
+    const newBpm = Math.max(20, Math.min(400, Math.round(p.bpm * vel)));
+    commit((proj) => {
+      proj.bpm = newBpm;
+      engine.bpm = newBpm;
+      for (const track of proj.tracks) {
+        track.regions = track.regions.map((r) => replacements.get(r.id) || r);
+      }
+    });
+    if (S.sel.regionId && replacements.has(S.sel.regionId)) S.sel.regionId = replacements.get(S.sel.regionId).id;
+    if (S.multi?.length) S.multi = S.multi.map((id) => replacements.get(id)?.id || id);
+    if (engine.startPos > 0) engine.startPos = engine.startPos / vel;
+    done(); renderStudio(); tapFeedback();
+    toast(`Canción lista (${newBpm} BPM) ✨ · ↶ para deshacer`);
+  } catch (err) {
+    console.error(err); done(); toast('No se pudo cambiar el tono o la velocidad de la canción');
+  }
 }
 
 /** Mezcla lo que suena en una pista entre T0 y T1 (con ganancia y fades) → canales. */
@@ -2185,33 +2794,47 @@ function splitPieces(r, at) {
   return [left, right];
 }
 // ---------- Regresar una región a como era antes de los efectos ----------
-// Cuando se le "hornea" un efecto a una región (Entrecortado, Univerb, efectos de corte), la región nueva guarda
-// `orig`: de qué audio(s) original(es) salió y en qué segundo de la canción quedaba su inicio (t0).
-// Así, aunque después la muevas o la cortes, se puede volver al audio original de ese mismo pedazo.
+// Cuando se le "hornea" un efecto a una región (Entrecortado, Univerb, efectos de corte, tono y velocidad),
+// la región nueva guarda `orig`: de qué audio(s) original(es) salió, en qué segundo quedaba su inicio (t0)
+// y, si cambió la velocidad, el factor `rate` de cada pieza (sin `rate` = 1, compatible con proyectos viejos).
+// Así, aunque después la muevas, la cortes o la recortes, se puede volver al pedazo exacto del audio original.
 const ORIG_KEYS = ['audioId', 'name', 'start', 'offset', 'length', 'gain', 'fadeIn', 'fadeOut', 'fadeInShape', 'fadeOutShape'];
 function origPiece(r) { const o = {}; ORIG_KEYS.forEach((k) => { if (r[k] !== undefined) o[k] = r[k]; }); return o; }
-/** Los pedazos ORIGINALES (sin efectos) que corresponden a la ventana de tiempo de la región `r`, ya en su lugar actual. */
-function restorePieces(r) {
-  if (!r.orig) return [origPiece(r)];
-  const delta = (r.start - r.offset) - r.orig.t0;           // cuánto se movió desde que se le puso el efecto
+/** Entradas originales `{ piece, rate }` que corresponden a la ventana actual de `r`. */
+function restoreEntries(r) {
+  if (!r.orig) return [{ piece: origPiece(r), rate: 1 }];
   const W0 = r.orig.t0 + r.offset, W1 = W0 + r.length;      // su ventana, en el tiempo de cuando se horneó
   const out = [];
   for (const o of r.orig.pieces) {
-    const a = Math.max(W0, o.start), b = Math.min(W1, o.start + o.length);
-    if (b - a < 0.002) continue;
-    out.push({ ...o, start: a + delta, offset: o.offset + (a - o.start), length: b - a,
-      fadeIn: a > o.start + 1e-6 ? 0 : o.fadeIn || 0, fadeOut: b < o.start + o.length - 1e-6 ? 0 : o.fadeOut || 0 });
+    const rate = o.rate || 1;
+    const oEnd = o.start + o.length / rate;
+    const a = Math.max(W0, o.start), b = Math.min(W1, oEnd);
+    if ((b - a) * rate < 0.002) continue;
+    const p = { ...o, start: r.start + (a - W0) * rate, offset: o.offset + (a - o.start) * rate, length: (b - a) * rate,
+      fadeIn: a > o.start + 1e-6 ? 0 : o.fadeIn || 0, fadeOut: b < oEnd - 1e-6 ? 0 : o.fadeOut || 0 };
+    delete p.rate;
+    out.push({ piece: p, rate });
   }
   return out;
 }
-/** Lo que se guarda en `orig` al hornear un efecto sobre las regiones `rs`, recortado a [T0, T1]. */
-function makeOrig(rs, t0, T0 = -Infinity, T1 = Infinity) {
+/** Los pedazos ORIGINALES (sin efectos) que corresponden a la ventana de tiempo de la región `r`, ya en su lugar actual. */
+function restorePieces(r) { return restoreEntries(r).map((e) => e.piece); }
+/** Lo que se guarda en `orig` al hornear un efecto sobre las regiones `rs`, recortado a [T0, T1] y con cambio de velocidad `multRate`. */
+function makeOrig(rs, t0, T0 = -Infinity, T1 = Infinity, multRate = 1) {
   const pieces = [];
-  for (const r of rs) for (const p of restorePieces(r)) {
-    const a = Math.max(T0, p.start), b = Math.min(T1, p.start + p.length);
-    if (b - a < 0.002) continue;
-    pieces.push({ ...p, start: a, offset: p.offset + (a - p.start), length: b - a,
-      fadeIn: a > p.start + 1e-6 ? 0 : p.fadeIn || 0, fadeOut: b < p.start + p.length - 1e-6 ? 0 : p.fadeOut || 0 });
+  for (const r of rs) {
+    const ra = Math.max(T0, r.start), rb = Math.min(T1, r.start + r.length);
+    if (rb - ra < 0.002) continue;
+    const sub = (ra > r.start + 1e-6 || rb < r.start + r.length - 1e-6)
+      ? { ...r, start: ra, offset: r.offset + (ra - r.start), length: rb - ra,
+        fadeIn: ra > r.start + 1e-6 ? 0 : r.fadeIn || 0, fadeOut: rb < r.start + r.length - 1e-6 ? 0 : r.fadeOut || 0 }
+      : r;
+    for (const { piece: p, rate: prevRate } of restoreEntries(sub)) {
+      const totalRate = prevRate * multRate;
+      const entry = { ...p, start: t0 + (p.start - t0) / multRate };
+      if (Math.abs(totalRate - 1) > 1e-6) entry.rate = totalRate;
+      pieces.push(entry);
+    }
   }
   return { t0, pieces };
 }
@@ -3236,6 +3859,7 @@ function projectSheet() {
     el.innerHTML = sheetHead('Proyecto') + `<div class="sheet-body">
       <button class="sheet-item" data-a="rename">${icon('ic-edit')}Renombrar<span class="hint">${esc(p.title)}</span></button>
       <button class="sheet-item" data-a="bpm">${icon('ic-timer')}Tempo<span class="hint">${p.bpm} BPM</span></button>
+      <button class="sheet-item" data-a="tonocancion">${icon('ic-note')}Tono y velocidad de la canción<span class="hint">todas las pistas</span></button>
       <button class="sheet-item" data-a="metro">${icon('ic-timer')}Metrónomo<span class="switch ${S.settings.metronome ? 'on' : ''}" style="margin-left:auto"></span></button>
       <button class="sheet-item" data-a="snap">${icon('ic-tune')}Ajustar a la cuadrícula<span class="switch ${S.settings.snap ? 'on' : ''}" style="margin-left:auto"></span></button>
       ${rangeField('Compensar retraso al grabar', 'lat', 0, 400, 5, S.settings.latencyMs, S.settings.latencyMs + ' ms')}
@@ -3270,6 +3894,7 @@ function projectSheet() {
         else if (v) toast('Escribe un tempo entre 40 y 240');
         refreshSheet();
       }
+      if (a === 'tonocancion') songPitchSheet();
       if (a === 'calib') { closeSheet(); calibrateSync(); return; }
       if (a === 'autocalib') { closeSheet(); autoCalibrate(); return; }
       if (a === 'linediag') { closeSheet(); lineDiagSheet(); return; }
