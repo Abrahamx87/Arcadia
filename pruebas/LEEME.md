@@ -19,6 +19,7 @@ que todavía no se arregla. Si una prueba falla se intenta una segunda vez, y si
 | `auditoria_efectos_corte.py` | Efectos de corte: lo de fuera del pedacito queda igual, deshacer regresa exacto y al recargar suena igual |
 | `herramientas_estudio.py` | Eses, espacio para la voz, doblador, eco de lado a lado y limitador: cuánto cambian y qué dejan igual |
 | `antes_despues.py` | Las dos versiones suenan igual de fuerte y a la par, y comparar no cambia el proyecto |
+| `tono_y_velocidad.py` | Examen del reto `docs/retos/tono-y-velocidad.md`: afinación, tiempo, voz natural, deshacer y quitar efectos |
 | `uniones_sin_huecos.py` | Al dividir, los pedazos quedan pegados sin perder ni una muestra |
 | `auditoria_efectos_pista.py` | Ningún efecto atrasa el audio y el delay cae a tiempo con el BPM |
 | `fades_y_quitar_efectos.py` | Curvas de fade exactas y «Quitar efectos» regresa el original |
