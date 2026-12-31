@@ -97,6 +97,7 @@ en el celular que en la compu.
 | `js/effects.js` | Efectos y presets (Univerb, Exciter, ST Tremolo, compresor, delay, EQ…) |
 | `js/cutfx.js` | Efectos de corte "en su lugar" (reverse, frenón, trabado, bajo el agua…) |
 | `js/master.js` | Masterización (5 estilos) |
+| `js/comparar.js` | Antes y después al mismo volumen |
 | `js/wordfx.js` | Pedir efectos con palabras |
 | `js/studio-worklet.js` | De-esser, espacio para la voz y limitador (muestra por muestra) |
 | `js/transiciones.js` | Subidas, golpes y bajadas hechas en la app |
@@ -128,6 +129,14 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.67 (30 dic 2026), rama `estudio/antes-despues`: **Antes y después, al mismo volumen** (`js/comparar.js`).
+  - Entra por Masterizar › «Comparar antes y después» y por ⋮. Toma 20 s desde la línea blanca, los prepara en las dos versiones y los
+    toca juntos (una en silencio): se cambia al instante. Compara «Efectos y master» o «Solo el master». No cambia el proyecto.
+  - «Antes» conserva volúmenes, lados y efectos de corte (esos ya son parte del audio); solo quita efectos de pista y master.
+  - `renderMix` acepta un pedazo (`range`). Una hoja que suena se apaga con `sheetLeave` al cerrarla o cambiar de hoja.
+  - El medidor LUFS ahora usa los filtros exactos de BS.1770 (`kWeighting`): antes fallaba hasta 0.4 dB con mucho bajo. También afecta
+    a «Nivelar volumen» y «Mezcla automática» de ahora en adelante; lo ya nivelado no se mueve.
+  - Probado en Chrome (`pruebas/antes_despues.py`, con un medidor aparte). Falta el S25 Ultra: cuánto tarda en preparar con muchas pistas.
 - En revisión, la v0.66 (29 dic 2026), rama `arreglo/mezclador-parpadeo`:
   - Al picarle a S o M menos de ~0.8 s después de abrir el mezclador, todas las tarjetas desaparecían y volvían a entrar: `renderMixer`
     rehacía el HTML y la animación `.opening` empezaba de nuevo. Ahora cambia solo lo diferente (`patchNode`).
