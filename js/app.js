@@ -2118,10 +2118,10 @@ async function resolveStretchSource(r) {
     const buf = await engine.getBuffer(base.audioId).catch(() => null);
     if (buf) {
       const prevVel = r.pitch.vel || 1;
-      const dOut = Math.max(0, r.offset - (base.outOffset || 0));
-      const srcOffset = Math.max(0, Math.min(buf.duration, base.offset + dOut * prevVel));
-      const maxEnd = Math.min(buf.duration, base.offset + base.length);
-      const srcLength = Math.max(0, Math.min(r.length * prevVel, maxEnd - srcOffset));
+      // Los pedazos vecinos comparten audio (ver groupContiguousTargets): la región pudo crecer más allá de su corte.
+      // La cuenta vale en todo ese audio, también antes de outOffset y después de base.length.
+      const srcOffset = Math.max(0, Math.min(buf.duration, base.offset + (r.offset - (base.outOffset || 0)) * prevVel));
+      const srcLength = Math.max(0, Math.min(r.length * prevVel, buf.duration - srcOffset));
       if (srcLength >= 0.002) {
         return {
           fromBase: true,
@@ -2168,7 +2168,7 @@ function buildRestoredFromPitch(r, t, newStart, fadeScale) {
   };
   delete next.pitch;
   if (t.hadOrig && r.orig) {
-    next.orig = makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, 1 / t.prevVel, t.srcOffset);
+    next.orig = retimeOrig(r.orig, r.offset, t.srcOffset, t.prevVel, newStart);
   } else {
     delete next.orig;
   }
@@ -2247,7 +2247,18 @@ async function stretchTargetGroups(targets, { isSong = false, songVel = 1, done,
       const fi = Math.min(outLen, (r.fadeIn || 0) * fadeScale);
       const fo = Math.min(outLen - fi, (r.fadeOut || 0) * fadeScale);
       const relRate = t.vel / (t.useBase ? t.prevVel : 1);
-      const orig = makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, relRate, outOffset);
+      let orig;
+      if (t.hadOrig && r.orig) {
+        orig = retimeOrig(r.orig, r.offset, outOffset, 1 / relRate, newStart);
+      } else {
+        // `antes` y `despues`: cuánto más del mismo original hay en el audio compartido, por si luego jalan la orilla
+        orig = makeOrig([{ ...clone(r), start: newStart }], newStart, -Infinity, Infinity, relRate, outOffset);
+        const pz = orig.pieces.length === 1 ? orig.pieces[0] : null;
+        if (pz && group.length > 1) {
+          pz.antes = Math.max(0, pz.offset - srcStart);
+          pz.despues = Math.max(0, srcStart + totalInSec - (pz.offset + pz.length));
+        }
+      }
       const next = {
         ...clone(r),
         id: r.id,
@@ -2875,12 +2886,12 @@ function restoreEntries(r) {
   for (const o of r.orig.pieces) {
     const rate = o.rate || 1;
     const oEnd = o.start + o.length / rate;
-    const a = Math.max(W0, o.start), b = Math.min(W1, oEnd);
+    const a = Math.max(W0, o.start - (o.antes || 0) / rate), b = Math.min(W1, oEnd + (o.despues || 0) / rate);
     if ((b - a) * rate < 0.002) continue;
     const relStart = a - W0;
     const p = { ...o, start: r.start + relStart * rate, offset: o.offset + (a - o.start) * rate, length: (b - a) * rate,
       fadeIn: a > o.start + 1e-6 ? 0 : o.fadeIn || 0, fadeOut: b < oEnd - 1e-6 ? 0 : o.fadeOut || 0 };
-    delete p.rate;
+    delete p.rate; delete p.antes; delete p.despues;
     out.push({ piece: p, rate, relStart });
   }
   return out;
@@ -2905,6 +2916,18 @@ function makeOrig(rs, anchorStart, T0 = -Infinity, T1 = Infinity, multRate = 1, 
     }
   }
   return { t0: anchorStart - outOffset, pieces };
+}
+/**
+ * Pasa `orig` a un audio nuevo de la misma región que va `k` veces más lento: el segundo `de` del audio viejo es el segundo `a` del nuevo.
+ * Conserva todo el original, no solo lo que se ve ahora: así se puede recortar, volver a jalar y quitar efectos.
+ */
+function retimeOrig(orig, de, a, k, newStart) {
+  const t0 = newStart - a;
+  return { t0, pieces: orig.pieces.map((p) => {
+    const q = { ...p, start: t0 + a + (p.start - orig.t0 - de) * k }, rate = (p.rate || 1) / k;
+    if (Math.abs(rate - 1) > 1e-6) q.rate = rate; else delete q.rate;
+    return q;
+  }) };
 }
 /** Quita TODOS los efectos de las regiones: vuelven a su audio original (con su ganancia y fades de antes). */
 function removeRegionEffects(ids) {
