@@ -438,14 +438,13 @@ export class Engine {
 
   // ---------- Nivelar volumen (sonoridad LUFS, estándar ITU BS.1770 / EBU R128) ----------
   /** Energía de bloques de 400 ms de una región, filtrada como la escucha el oído (K-weighting). */
-  async loudnessBlocks(r) {
-    const buf = await this.getBuffer(r.audioId);
-    const sr = 24000;
+  async loudnessBlocks(r) { return this.blocksOf(await this.getBuffer(r.audioId), r); }
+
+  async blocksOf(buf, r, sr = 24000) {
     const len = Math.max(1, Math.ceil(Math.min(r.length, buf.duration - r.offset) * sr));
     const ctx = new OfflineAudioContext(buf.numberOfChannels, len, sr);
     const src = ctx.createBufferSource(); src.buffer = buf;
-    const shelf = ctx.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 1681; shelf.gain.value = 4;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = 0.5;
+    const [shelf, hp] = kWeighting(sr).map(([b, a]) => ctx.createIIRFilter(b, a));
     src.connect(shelf).connect(hp).connect(ctx.destination);
     src.start(0, r.offset, r.length);
     const out = await ctx.startRendering();
@@ -467,6 +466,13 @@ export class Engine {
   async trackLoudness(track) {
     let blocks = [];
     for (const r of track.regions) blocks = blocks.concat(await this.loudnessBlocks(r));
+    return this.integrated(blocks);
+  }
+
+  /** Sonoridad en LUFS de un audio ya mezclado. */
+  async bufferLoudness(buf) { return this.integrated(await this.blocksOf(buf, { offset: 0, length: buf.duration, gain: 1 }, buf.sampleRate)); }
+
+  integrated(blocks) {
     const L = (ms) => -0.691 + 10 * Math.log10(ms);
     const abs = blocks.filter((ms) => ms > 0 && L(ms) > -70);          // compuerta absoluta: quita silencios
     if (!abs.length) return -Infinity;
@@ -481,12 +487,13 @@ export class Engine {
     return encodeWav(await this.renderMix(project, 44100));
   }
 
-  /** La mezcla final (con efectos y master) como AudioBuffer. */
-  async renderMix(project, rate = 44100) {
+  /** La mezcla final (con efectos y master) como AudioBuffer. `range` = solo un pedazo: { from, length } en segundos. */
+  async renderMix(project, rate = 44100, range = null) {
     await this.loadProject(project);
     const end = projectEnd(project);
     if (end <= 0) throw new Error('El proyecto no tiene audio');
-    const length = Math.ceil((end + 1.5) * rate);
+    const from = range ? range.from : 0, total = range ? range.length : end + 1.5;
+    const length = Math.ceil(total * rate);
     const ctx = new OfflineAudioContext(2, length, rate);
     await loadWorklet(ctx);
     const ms = this.buildMaster(ctx);
@@ -500,14 +507,15 @@ export class Engine {
       t.regions.forEach((r) => {
         const buf = this.buffers.get(r.audioId);
         if (!buf) return;
+        const lat = trackLatency(t), at = r.start - from;
+        const skip = Math.max(0, lat - at);        // compensación del compresor (ver play) y lo que queda antes del pedazo
+        if (range && (at >= total || skip >= r.length || r.offset + skip >= buf.duration)) return;
         const src = ctx.createBufferSource();
         src.buffer = buf;
         const g = ctx.createGain(); g.gain.value = r.gain ?? 1;
         src.connect(g).connect(chain.input);
-        const lat = trackLatency(t);
-        const skip = Math.max(0, lat - r.start);   // compensación del compresor (ver play)
-        scheduleFades(g.gain, r, r.start - lat + skip, skip, r.gain ?? 1);
-        playPiece(src, r.start - lat + skip, r.offset + skip, r.length - skip, rate);
+        scheduleFades(g.gain, r, at - lat + skip, skip, r.gain ?? 1);
+        playPiece(src, at - lat + skip, r.offset + skip, r.length - skip, rate);
       });
     });
     return ctx.startRendering();
@@ -567,6 +575,19 @@ export function scheduleFades(param, r, when, skip, base) {
     const d = r.length - from;
     if (d > 0.002) param.setValueCurveAtTime(curve(from, r.length, d), when + (from - skip) + 2e-4, d);
   }
+}
+
+/** Los dos filtros oficiales de la norma BS.1770 (cómo oye el oído), para cualquier frecuencia de muestreo.
+ *  Con los filtros normales del navegador el bajo contaba de más: ahí la Q del pasa-altos va en dB, no como número. */
+function kWeighting(sr) {
+  const k1 = Math.tan(Math.PI * 1681.974450955533 / sr), q1 = 0.7071752369554196, vh = Math.pow(10, 3.999843853973347 / 20), vb = Math.pow(vh, 0.4996667741545416);
+  const k2 = Math.tan(Math.PI * 38.13547087602444 / sr), q2 = 0.5003270373238773;
+  const den = (k, q) => [1 + k / q + k * k, 2 * (k * k - 1), 1 - k / q + k * k];
+  const d2 = den(k2, q2);
+  return [
+    [[vh + vb * k1 / q1 + k1 * k1, 2 * (k1 * k1 - vh), vh - vb * k1 / q1 + k1 * k1], den(k1, q1)],
+    [[d2[0], -2 * d2[0], d2[0]], d2],
+  ];
 }
 
 export function projectEnd(project) {

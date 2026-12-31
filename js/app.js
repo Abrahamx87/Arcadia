@@ -11,6 +11,7 @@ import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades, FADE_SHAPES } from './engine.js';
 import { EFFECTS, PRESETS, defaultParams, tremoloHz, REVERB_TYPES } from './effects.js';
 import { MASTER_PRESETS, defaultMastering } from './master.js';
+import { Comparador, opciones } from './comparar.js';
 import { TRANSITIONS, makeTransition } from './transiciones.js';
 import { effectsFromWords, WORD_EXAMPLES } from './wordfx.js';
 
@@ -36,7 +37,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.66';
+const VERSION = '0.67';
 const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -258,7 +259,10 @@ function busy(msg) {
 
 let sheetRender = null;
 let sheetCloseTimer = null;
+let sheetLeave = null;   // lo que una hoja debe apagar al irse (por ejemplo, un sonido)
+function leaveSheet() { const f = sheetLeave; sheetLeave = null; if (f) f(); }
 function openSheet(render) {
+  leaveSheet();
   clearTimeout(sheetCloseTimer);
   const already = $('#overlay .scrim:not(.closing)');
   sheetRender = render;
@@ -277,6 +281,7 @@ function refreshSheet() {
   paintRanges(inner);
 }
 function closeSheet() {
+  leaveSheet();
   sheetRender = null; endLive();
   const scrim = $('#overlay .scrim');
   if (!scrim) return;
@@ -1009,6 +1014,7 @@ function tickBody() {
   }
 }
 function startPlayback() {
+  if (comparing) comparing.play(false);
   engine.ensure();
   engine.setMasterVolume(S.project.masterVolume ?? 1);
   engine.setMastering(S.project.mastering);
@@ -2981,8 +2987,8 @@ function masterSheet() {
       ${rangeField('Graves · bajo y bombo', 'mlow', -6, 6, 0.5, m.low, (m.low > 0 ? '+' : '') + m.low + ' dB')}
       ${rangeField('Medios · la voz', 'mmid', -6, 6, 0.5, m.mid, (m.mid > 0 ? '+' : '') + m.mid + ' dB')}
       ${rangeField('Agudos · el brillo', 'mhigh', -6, 6, 0.5, m.high, (m.high > 0 ? '+' : '') + m.high + ' dB')}
-      <p class="sub" style="margin:10px 0 0;line-height:1.5">💡 Para comparar, dale play y prende y apaga el interruptor de arriba: escuchas el antes y el después.</p>
-    </div>`;
+    </div>
+    <div class="sheet-foot"><button class="btn primary" data-a="compare" style="width:100%">${icon('ic-volume', 'sm')}Comparar antes y después</button></div>`;
     const db = (v) => (v > 0 ? '+' : '') + v + ' dB';
     const live = (fn) => (v) => { const out = fn(v); engine.setMastering(m); return out; };
     bindRanges(el, {
@@ -2993,6 +2999,7 @@ function masterSheet() {
     });
     el.onclick = (e) => {
       if (e.target.closest('[data-x]')) return closeSheet();
+      if (e.target.closest('[data-a="compare"]')) return compareSheet();
       const opt = e.target.closest('[data-mp]');
       if (opt) {
         commit(() => { m.preset = opt.dataset.mp; m.enabled = true; }, { restart: false });
@@ -3008,6 +3015,72 @@ function masterSheet() {
 }
 function refreshMasterSwitch(el, m) { el.querySelector('[data-a="toggle"] .switch')?.classList.toggle('on', m.enabled); paintMasterBtn(); }
 $('#tb-master').addEventListener('click', masterSheet);
+
+// ---------- Antes y después (al mismo volumen) ----------
+let comparing = null;
+async function compareSheet() {
+  const p = S.project, ways = opciones(p);
+  if (S.recording) return;
+  if (!projectEnd(p)) return toast('Primero agrega audio a tus pistas');
+  if (!ways.length) return toast('Todavía no hay nada que comparar: enciende el master o pon un efecto');
+  if (engine.playing) stopPlayback();
+  const at = engine.position, c = new Comparador(engine);
+  let way = ways[0];
+  const prepare = async (w) => {
+    const done = busy('Preparando las dos versiones…');
+    try {
+      const ok = await c.preparar(p, w, at);
+      if (!ok) toast('Ese pedazo está en silencio: pon la línea blanca donde suene la canción');
+      return ok;
+    } catch (err) { console.error(err); toast('No se pudo preparar la comparación'); return false; } finally { done(); }
+  };
+  if (!(await prepare(way)) || S.project !== p) return;
+  let frame = 0;
+  const tellPhone = () => engine.onstate && engine.onstate(c.sonando);
+  openSheet((el) => {
+    const d = c.diferencia, near = Math.abs(d) < 0.5;
+    const names = { todo: 'Efectos y master', master: 'Solo el master' };
+    el.innerHTML = sheetHead('Antes y después') + `<div class="sheet-body">
+      ${ways.length > 1 ? `<div class="cmp-ways">${ways.map((w) => `<button class="${w === way ? 'on' : ''}" data-way="${w}" aria-pressed="${w === way}">${names[w]}</button>`).join('')}</div>` : ''}
+      <div class="cmp-ab">
+        <button data-ab="antes"><b>Antes</b><span>${way === 'todo' ? (ways.length > 1 || p.mastering?.enabled ? 'Sin efectos ni master' : 'Sin efectos') : 'Sin master'}</span></button>
+        <button data-ab="despues"><b>Después</b><span>Como está ahora</span></button>
+      </div>
+      <div class="cmp-play"><button class="icon-btn" data-a="play" aria-label="Reproducir o pausar">${icon('ic-play')}</button>
+        <div class="cmp-line"><i></i></div><span class="hint">${fmtTime(c.desde)} a ${fmtTime(c.desde + c.largo)}</span></div>
+      <button class="sheet-item" data-a="match" role="switch" aria-checked="${c.parejo}"><b style="flex:1">Mismo volumen</b><span class="switch ${c.parejo ? 'on' : ''}"></span></button>
+      <p class="sub" data-note style="margin:4px 0 0;line-height:1.5"></p>
+      <p class="sub" style="margin:10px 0 0;line-height:1.5">Para comparar otra parte, cierra, mueve la línea blanca y vuelve a entrar.</p>
+    </div>`;
+    const paint = () => {
+      el.querySelectorAll('[data-ab]').forEach((b) => { const on = b.dataset.ab === c.cual; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      el.querySelector('[data-a="play"] use').setAttribute('href', c.sonando ? '#ic-pause' : '#ic-play');
+      const sw = el.querySelector('[data-a="match"]'); sw.setAttribute('aria-checked', c.parejo); sw.querySelector('.switch').classList.toggle('on', c.parejo);
+      const says = near ? 'Las dos suenan casi igual de fuerte.' : `«Después» suena ${Math.abs(d).toFixed(1)} dB más ${d > 0 ? 'fuerte' : 'bajito'}.`;
+      el.querySelector('[data-note]').textContent = says + (near ? '' : c.parejo ? ' Aquí ya están parejas, para que elijas por cómo suena y no por el volumen.' : ' Así la oyes con su volumen real, y lo más fuerte suele parecer mejor.');
+    };
+    const bar = el.querySelector('.cmp-line i');
+    const run = () => { bar.style.transform = `scaleX(${c.avance / c.largo})`; if (c.sonando) frame = requestAnimationFrame(run); };
+    const play = (on) => { if (on === c.sonando) return; on ? c.tocar() : c.parar(); cancelAnimationFrame(frame); paint(); run(); tellPhone(); };
+    comparing = { get playing() { return c.sonando; }, play, position: () => c.desde + c.avance };
+    paint(); run();
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const ab = e.target.closest('[data-ab]'); if (ab) { c.elegir(ab.dataset.ab); play(true); return paint(); }
+      const w = e.target.closest('[data-way]');
+      if (w && w.dataset.way !== way) {
+        const was = c.sonando; play(false);
+        const mine = comparing;
+        if (await prepare(w.dataset.way) && comparing === mine) { way = w.dataset.way; refreshSheet(); if (was) comparing.play(true); }
+        return;
+      }
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'play') play(!c.sonando);
+      if (a === 'match') { c.emparejar(!c.parejo); paint(); }
+    };
+  });
+  sheetLeave = () => { const was = c.sonando; comparing = null; c.parar(); cancelAnimationFrame(frame); if (was) tellPhone(); };
+}
 
 // ---------- Menú del proyecto ----------
 /**
@@ -3174,6 +3247,7 @@ function projectSheet() {
       ${rangeField('Sincronía: línea blanca y sonido', 'sync', -400, 600, 5, S.settings.syncMs || 0, syncLabel(S.settings.syncMs || 0))}
       <div class="sub" style="margin:-4px 0 10px">Dale play y muévelo: si la línea pasa por la onda <b>antes</b> de que se escuche, súbelo (con audífonos Bluetooth casi siempre hace falta). Si se escucha antes, bájalo.${engine.ctx ? ` Tu celular dice que tarda <b>${Math.round(((engine.ctx.baseLatency || 0) + (engine.ctx.outputLatency || 0)) * 1000)} ms</b> en sonar (ya está compensado).` : ''}</div>
       <button class="sheet-item" data-a="master">${icon('ic-sparkle')}Masterizar (pulida final)<span class="hint">${p.mastering && p.mastering.enabled ? 'Encendido' : 'Apagado'}</span></button>
+      <button class="sheet-item" data-a="compare">${icon('ic-volume')}Antes y después<span class="hint">al mismo volumen</span></button>
       <button class="sheet-item" data-a="automix">${icon('ic-sparkle')}Mezcla automática</button>
       <button class="sheet-item" data-a="level">${icon('ic-sparkle')}Nivelar volumen de las pistas</button>
       <button class="sheet-item" data-a="trans">${icon('ic-wave')}Agregar transición<span class="hint">subida, golpe…</span></button>
@@ -3205,6 +3279,7 @@ function projectSheet() {
       if (a === 'level') levelSheet();
       if (a === 'trans') transitionSheet();
       if (a === 'master') masterSheet();
+      if (a === 'compare') compareSheet();
       if (a === 'automix') autoMixSheet();
       if (a === 'sync') toast(SOON.sync);
     };
@@ -3911,7 +3986,8 @@ async function checkAppUpdate(manual) {
 const focus = createMediaFocus({
   onExternalPause() {
     if (S.recording) return;                                  // grabando no se corta nada
-    if (player.project && player.playing) player.toggle();
+    if (comparing) comparing.play(false);
+    else if (player.project && player.playing) player.toggle();
     else if (engine.playing) stopPlayback();
   },
 });
@@ -3943,8 +4019,8 @@ async function syncNativeMedia() {
   const inPlayer = !!player.project;
   native.media({
     title: p.title, artist: 'Abraham', album: inPlayer ? 'Arcadia' : 'Arcadia · Estudio',
-    playing: engine.playing,
-    position: inPlayer ? player.pos() : (engine.playing ? engine.visualPosition() : engine.position),
+    playing: engine.playing || !!comparing?.playing,
+    position: inPlayer ? player.pos() : comparing ? comparing.position() : (engine.playing ? engine.visualPosition() : engine.position),
     duration: inPlayer ? player.dur() : projectEnd(p),
     hasNext: inPlayer,
     artworkUrl: await player.coverUrl(p).catch(() => null),
@@ -3956,8 +4032,8 @@ engine.onstate = (on) => {
   syncMediaSession();
 };
 const mediaActions = {
-  play() { if (player.project) { if (!player.playing) player.toggle(); } else if (S.project && !engine.playing && !S.recording) startPlayback(); },
-  pause() { if (player.project) { if (player.playing) player.toggle(); } else if (engine.playing && !S.recording) stopPlayback(); },
+  play() { if (comparing) return comparing.play(true); if (player.project) { if (!player.playing) player.toggle(); } else if (S.project && !engine.playing && !S.recording) startPlayback(); },
+  pause() { if (comparing) return comparing.play(false); if (player.project) { if (player.playing) player.toggle(); } else if (engine.playing && !S.recording) stopPlayback(); },
   next() { if (player.project) player.next(); },
   prev() { if (player.project) player.prev(); else if (S.project && !S.recording) seek(0); },
   seek(t) { if (player.project) player.seekSec(t); else if (S.project && !S.recording) seek(t); },
