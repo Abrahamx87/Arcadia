@@ -15,9 +15,14 @@ que todavía no se arregla. Si una prueba falla se intenta una segunda vez, y si
 |---|---|
 | `revision_rapida.py` | Código sin errores de escritura, versión y caché juntas, archivos para funcionar sin internet, nada de llaves ni audios |
 | `frenos.py` | Los frenos de Claude Code: qué bloquean, qué preguntan y qué dejan pasar |
+| `frenos_antigravity.py` | Los mismos frenos en Antigravity y en git, con cualquier IA |
 | `auditoria_efectos_corte.py` | Efectos de corte: lo de fuera del pedacito queda igual, deshacer regresa exacto y al recargar suena igual |
 | `herramientas_estudio.py` | Eses, espacio para la voz, doblador, eco de lado a lado y limitador: cuánto cambian y qué dejan igual |
 | `antes_despues.py` | Las dos versiones suenan igual de fuerte y a la par, y comparar no cambia el proyecto |
+| `tono_y_velocidad.py` | Examen del reto `docs/retos/tono-y-velocidad.md`: afinación, tiempo, voz natural, deshacer y quitar efectos |
+| `tono_orillas.py` | Cambiar el tono, jalar las orillas con el dedo y volver a cambiarlo o quitarlo: cada golpe sigue en su lugar |
+| `tono_y_velocidad_extra.py` | Casos extra de tono y velocidad: vista previa en vivo, selección múltiple, traslapes sin borrar audio, re-edición desde el original y pantalla de 360 px |
+| `tono_efectos_y_uniones.py` | Regresión: conservar Entrecortado, Univerb y efectos de corte al reajustar tono (incluso tras cortar/mover o recargar) y uniones contiguas sin bache ni clic |
 | `uniones_sin_huecos.py` | Al dividir, los pedazos quedan pegados sin perder ni una muestra |
 | `auditoria_efectos_pista.py` | Ningún efecto atrasa el audio y el delay cae a tiempo con el BPM |
 | `fades_y_quitar_efectos.py` | Curvas de fade exactas y «Quitar efectos» regresa el original |

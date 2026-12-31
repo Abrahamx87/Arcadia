@@ -86,8 +86,11 @@ en el celular que en la compu.
 - **Todo, antes del PR:** `python3 pruebas/correr.py`. GitHub lo repite en cada PR (`.github/workflows/pruebas.yml`).
 - Función nueva o error corregido = su prueba, con `revisar(...)`. Primero mírala fallar sin el arreglo.
 - Las pruebas usan Chrome de escritorio. No comprueban el APK, el Bluetooth real ni el S25 Ultra: dilo cuando aplique.
-- **Frenos** (`.claude/hooks/`, solo en Claude Code): bloquean guardar llaves, audios, videos o modelos, y le preguntan a
-  Abraham antes de publicar. No los rodees. Si usas otra herramienta, cumple esas mismas reglas a mano.
+- **Frenos**: bloquean guardar llaves, audios, videos o modelos, y le preguntan a Abraham antes de publicar. No los rodees
+  (nada de `--no-verify`). Reglas en `.claude/hooks/frenos.py`; `.agents/hooks/` las traduce para Antigravity y `.githooks/` las
+  aplica en git con cualquier IA. Si tu herramienta no corre ninguno, cúmplelas a mano.
+- **IA en la nube (Antigravity u otra):** `bash .agents/preparar.sh` deja lista la máquina. Habilidades del proyecto en `.agents/skills/`:
+  `probar-arcadia`, `sonido-arcadia` e `interfaz-arcadia`. Úsalas.
 
 ### Archivos principales
 | Archivo | Qué hace |
@@ -98,6 +101,7 @@ en el celular que en la compu.
 | `js/cutfx.js` | Efectos de corte "en su lugar" (reverse, frenón, trabado, bajo el agua…) |
 | `js/master.js` | Masterización (5 estilos) |
 | `js/comparar.js` | Antes y después al mismo volumen |
+| `js/estirar.js` / `js/estirar-worker.js` / `js/tono.js` | Cambio de tono y velocidad sin internet (Signalsmith Stretch 1.3.2 WASM, licencia MIT en `js/vendor/`) y vista previa en vivo |
 | `js/wordfx.js` | Pedir efectos con palabras |
 | `js/studio-worklet.js` | De-esser, espacio para la voz y limitador (muestra por muestra) |
 | `js/transiciones.js` | Subidas, golpes y bajadas hechas en la app |
@@ -129,6 +133,20 @@ en el celular que en la compu.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
 ### Estado y pendientes
+- En revisión, la v0.68 (31 dic 2026), rama `gemini/tono-y-velocidad` (saliendo de `reto/tono-y-velocidad`): **Tono y velocidad** (`js/estirar.js`, `js/estirar-worker.js`, `js/tono.js`, `js/vendor/signalsmith-stretch.js`).
+  - Motor: Signalsmith Stretch 1.3.2 WASM (licencia MIT guardada en `js/vendor/signalsmith-stretch.LICENSE.txt`), elegido tras compararlo con SoundTouchJS (WSOLA + LPC monofónico, MPL-2.0), Bungee (sin preservación de formantes en versión libre) y Rubber Band (GPL-2.0). Corre en Web Worker con progreso real en `busy(...)` y respaldo en hilo principal.
+  - En regiones (menú flotante › ⋮ › «Tono y velocidad», individual y selección múltiple): tono de −12 a +12 semitonos, velocidad de 50 % a 200 %, «Cuidar la voz» encendido de fábrica (`formantBase = 100 Hz`), botones `−`/`+` (≥ 44 px), doble toque / toque en valor para volver al original, vista previa en vivo dentro de la canción o «Solo», y aviso antes de aplicar si la región al crecer chocaría con otra («Recorrer lo que sigue» por defecto o «Pista nueva abajo», sin borrar audio).
+  - En toda la canción (⋮ › Proyecto › «Tono y velocidad de la canción»): ajusta todas las pistas, sus posiciones y el tempo (`bpm`) juntos sin desfasarse, con vista previa en vivo.
+  - **Conservación de efectos previos (`pitch.base` separado de `orig`):** `r.pitch.base` guarda el audio justo anterior a aplicar Tono (conservando Entrecortado, Univerb y efectos de corte), mientras `r.orig` (con `rate` por pieza y `t0 = anchorStart - outOffset`) sigue apuntando al original crudo para «Quitar efectos». Reajustar tono (región o canción) o volver a 0 st / 100 % conserva los efectos previos incluso tras mover, cortar, recortar o guardar y recargar; «Quitar efectos» devuelve el pedazo exacto del original (y recarga desde IndexedDB si falta en memoria). `js/backup.js` también respalda y remapea `pitch.base` y `orig.pieces`.
+  - **Uniones contiguas sin bache ni clic:** `groupContiguousTargets` agrupa pedazos contiguos del mismo audio fuente en la misma pista para estirarlos en una sola pasada continua cortada en la muestra exacta (sin mover la frontera ni una muestra: el bache bajó de −3.15 dB / clic 14.34× a −0.62 dB / 1.00× en +2 st, y de −5.59 dB / 7.91× a −0.54 dB / 1.00× en +3 st 80 %). Además, `stretchAudioSegment` añade hasta 0.25 s de contexto real cuando el `AudioBuffer` continúa antes o después del segmento.
+  - **Orillas después del tono (corregido por Claude):** como los pedazos vecinos comparten audio, una región puede crecer más allá de su corte.
+    `resolveStretchSource` hace la cuenta en todo el audio compartido (no la limites a `pitch.base`: la voz se adelantaba más de 1 s al reajustar) y
+    `orig` guarda `antes`/`despues` (cuánto más del original hay a los lados) o se pasa completo con `retimeOrig`. Prueba con arrastres reales: `pruebas/tono_orillas.py`.
+  - Funciona 100 % sin internet (`sw.js` en `arcadia-v68`) y entra completo en el APK (`.github/workflows/apk.yml` copia `js/` entero; `apk/preparar.py` no quita nada de `assets/public/js/`).
+  - Probado en Chrome de escritorio: todas las pruebas en verde (`pruebas/tono_y_velocidad.py` sin editar, `pruebas/tono_orillas.py`, `pruebas/tono_y_velocidad_extra.py`, `pruebas/tono_efectos_y_uniones.py` y toda la suite), capturas revisadas a 412×900 y 360×740, y audio estéreo de 4 min a 44.1 kHz procesado en 12.2 s (19.7× tiempo real) con la pantalla a 59.7 fps. Falta probar en el Samsung S25 Ultra real, con audífonos Bluetooth reales y compilación/instalación del APK.
+- 31 dic 2026, rama `harness/antigravity`: preparación para que Antigravity (Gemini) trabaje aquí con las mismas reglas que Claude. No
+  cambia la app. Probado con `pruebas/frenos_antigravity.py`, con pedidos simulados; falta verlo dentro de Antigravity, cuya
+  documentación no aclara si los agentes remotos corren `hooks.json`. Por eso también están los frenos de git.
 - En revisión, la v0.67 (30 dic 2026), rama `estudio/antes-despues`: **Antes y después, al mismo volumen** (`js/comparar.js`).
   - Entra por Masterizar › «Comparar antes y después» y por ⋮. Toma 20 s desde la línea blanca, los prepara en las dos versiones y los
     toca juntos (una en silencio): se cambia al instante. Compara «Efectos y master» o «Solo el master». No cambia el proyecto.

@@ -867,3 +867,52 @@ a.sheet-item { color: inherit; text-decoration: none; }
 .cmp-play .hint { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cmp-line { flex: 1; height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .cmp-line i { display: block; height: 100%; background: #fff; transform-origin: 0 0; transform: scaleX(0); }
+
+/* v0.68 — Tono y velocidad */
+.busy-box { text-align: center; width: min(290px, calc(100vw - 48px)); }
+.busy-bar { height: 4px; border-radius: 99px; background: rgba(255,255,255,.16); overflow: hidden; margin-top: 12px; }
+.busy-bar.hidden { display: none; }
+.busy-bar i { display: block; height: 100%; background: #fff; transform-origin: 0 0; transform: scaleX(0); transition: transform .15s ease-out; }
+.tn-field { margin: 10px 0 14px; }
+.tn-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.tn-top label { font-size: 14px; color: var(--text-2); }
+.tn-val { min-height: 32px; padding: 4px 10px; border-radius: 99px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 700;
+  font-variant-numeric: tabular-nums; transition: background .15s, color .15s; }
+.tn-val.changed { background: #fff; color: #000; }
+.tn-row { display: flex; align-items: center; gap: 10px; }
+.tn-step { width: 44px; height: 44px; border-radius: 12px; background: var(--surface); color: var(--text); font-size: 22px; font-weight: 600;
+  display: grid; place-items: center; flex: none; transition: transform .12s, background .12s; }
+.tn-step:active { transform: scale(.94); background: var(--surface-2); }
+.tn-row input[type=range] { flex: 1; min-width: 0; height: 44px; }
+.tn-card { background: var(--surface); border-radius: 14px; padding: 12px 14px; margin: 10px 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.tn-stat { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tn-stat span { color: var(--text-2); }
+.tn-stat b { color: var(--text); font-weight: 600; text-align: right; }
+.tn-note { font-size: 12.5px; color: var(--text-2); line-height: 1.4; }
+.tn-warn { background: rgba(255, 184, 0, .12); border: 1px solid rgba(255, 184, 0, .4); border-radius: 14px; padding: 11px 12px; margin: 8px 0 12px; }
+.tn-warn p { margin: 0 0 9px; font-size: 13.5px; color: #ffd466; line-height: 1.4; }
+.tn-warn .cmp-ways { margin-bottom: 0; background: rgba(0,0,0,.45); }
+.tn-warn .cmp-ways button { font-size: 13px; padding: 0 8px; }
+.tn-prev { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: var(--surface); margin: 8px 0 14px; }
+.tn-prev .tn-play { min-height: 44px; padding: 0 14px; border-radius: 10px; background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 7px; flex: none; transition: transform .12s, background .15s, color .15s; }
+.tn-prev .tn-play.on { background: #00C46A; color: #000; }
+.tn-prev .tn-play:active { transform: scale(.96); }
+.tn-prev .tn-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.tn-prev .tn-status { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tn-prev .tn-solo { min-height: 44px; padding: 0 10px; border-radius: 10px; background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 600;
+  border: 1px solid var(--line); flex: none; }
+.tn-prev .tn-solo.on { background: var(--surface-2); color: var(--text); border-color: rgba(255,255,255,.35); }
+.tn-switch { padding: 10px 2px; gap: 12px; }
+.tn-switch > span:first-child { flex: 1; min-width: 0; }
+.tn-switch small { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 2px; line-height: 1.35; }
+.tn-ok { width: 100%; min-height: 48px; border-radius: 14px; font-size: 16px; font-weight: 700; transition: transform .12s, opacity .15s; }
+.tn-ok:active { transform: scale(.98); }
+@media (max-width: 380px) {
+  .tn-prev { flex-wrap: wrap; }
+  .tn-prev .tn-play { flex: 1; justify-content: center; }
+  .tn-prev .tn-mid { order: 3; flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .busy-bar i, .tn-step, .tn-val, .tn-prev .tn-play, .tn-ok { transition: none; }
+}

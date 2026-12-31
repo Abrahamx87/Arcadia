@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Freno de git: funciona con cualquier IA. No deja guardar audios, videos, modelos ni llaves (el repo es público)."""
+import pathlib
+import subprocess
+import sys
+
+RAIZ = pathlib.Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(RAIZ / 'pruebas'))
+from _prohibido import ARCHIVOS, secreto  # noqa: E402
+
+git = lambda *a: subprocess.run(['git', *a], cwd=RAIZ, capture_output=True, check=True).stdout.decode('utf-8', 'ignore')
+malos = []
+for a in filter(None, git('diff', '--cached', '--name-only', '--diff-filter=d', '-z').split('\0')):
+    tipo = 'audio, video, modelo o llave' if ARCHIVOS.search(a) else secreto(git('show', f':{a}'))
+    if tipo:
+        malos.append(f'  {a}: {tipo}')
+if malos:
+    sys.exit('⛔ Esto no se guarda en el repo público. Sácalo del commit:\n' + '\n'.join(malos))
