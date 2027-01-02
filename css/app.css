@@ -916,3 +916,9 @@ a.sheet-item { color: inherit; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .busy-bar i, .tn-step, .tn-val, .tn-prev .tn-play, .tn-ok { transition: none; }
 }
+
+/* ===== v0.69 · Nube: Claude ve mis proyectos ===== */
+.cloud-body [hidden] { display: none !important; }
+.cloud-body .sub { line-height: 1.45; }
+.cloud-body .cloud-now { margin: 14px 0 0; color: var(--text); }
+.cloud-body .inbox-main { margin: 14px 0 6px; }

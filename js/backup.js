@@ -39,6 +39,8 @@ export async function makeBackup(projects, store, { cover = 'cover:', defaultCov
 /** Lee un respaldo y guarda lo que trae. Si un proyecto ya existe, se queda la versión más nueva.
  *  Con `own` (tus proyectos), uno que trae `enlace` ACTUALIZA al que ya tiene ese enlace en vez de entrar aparte; si tú ya lo habías
  *  movido, tu versión se queda como copia.
+ *  Uno que trae `para` (lo regresa Claude) actualiza el proyecto con ese id; `deVersion` dice qué versión tomó, para saber si tú lo
+ *  moviste mientras. Solo trae los audios nuevos: los demás ya están en el celular.
  *  Con `fresh` (una función que da identificadores) todo entra como nuevo y no toca nada de lo que ya hay. */
 export async function restoreBackup(file, store, existing, { fresh = null, titles = [], own = [] } = {}) {
   const magic = new TextDecoder().decode(await file.slice(0, 8).arrayBuffer());
@@ -51,11 +53,15 @@ export async function restoreBackup(file, store, existing, { fresh = null, title
     const ids = new Map((index.audio || []).map((a) => [a.id, fresh()]));
     for (const a of index.audio || []) a.id = ids.get(a.id);
     for (const p of index.projects) {
-      const old = p.enlace && own.find((x) => x.enlace === p.enlace && !x.deletedAt);
+      const back = p.para && own.find((x) => x.id === p.para && !x.deletedAt);
+      const old = back || (p.enlace && own.find((x) => x.enlace === p.enlace && !x.deletedAt));
+      const from = back ? p.deVersion || 0 : old ? old.enlazadoAt || 0 : 0, isBack = !!p.para;
+      delete p.para; delete p.deVersion;
+      if (back) p.enlace = back.enlace;
       p.updatedAt = Date.now();
       if (p.enlace) p.enlazadoAt = p.updatedAt;       // para saber después si tú lo moviste
       if (old) {
-        if ((old.updatedAt || 0) > (old.enlazadoAt || 0)) {
+        if ((old.updatedAt || 0) > from) {
           let name = `${old.title} (mi versión)`;
           for (let k = 2; titles.includes(name); k++) name = `${old.title} (mi versión ${k})`;
           kept.push({ ...JSON.parse(JSON.stringify(old)), id: fresh(), title: name, enlace: undefined, enlazadoAt: undefined });
@@ -68,7 +74,7 @@ export async function restoreBackup(file, store, existing, { fresh = null, title
       }
       for (const t of p.tracks || []) for (const r of t.regions || []) {
         if (ids.has(r.audioId)) r.audioId = ids.get(r.audioId);
-        else if (!String(r.audioId).startsWith('demo:')) throw new Error('Al proyecto le falta un audio');
+        else if (!String(r.audioId).startsWith('demo:') && !(isBack && (await store.loadAudio(r.audioId))?.blob)) throw new Error('Al proyecto le falta un audio');
         if (r.pitch?.base?.audioId && ids.has(r.pitch.base.audioId)) r.pitch.base.audioId = ids.get(r.pitch.base.audioId);
         for (const op of r.orig?.pieces || []) if (ids.has(op.audioId)) op.audioId = ids.get(op.audioId);
       }

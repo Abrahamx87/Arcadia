@@ -1,9 +1,9 @@
 // Service worker de Arcadia: guarda la app para que abra rápido y funcione sin internet.
 // Siempre pregunta primero al servidor si hay una versión nueva (sin usar copias viejas).
-const CACHE = 'arcadia-v68';
+const CACHE = 'arcadia-v69';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './css/app.css',
   './js/app.js', './js/engine.js', './js/effects.js', './js/store.js', './js/master.js', './js/comparar.js', './js/estirar.js', './js/estirar-worker.js', './js/tono.js', './js/vendor/signalsmith-stretch.js', './js/pitch-worklet.js', './js/studio-worklet.js', './js/transiciones.js', './js/wordfx.js',
-  './js/video.js', './js/player.js', './js/cutfx.js', './js/mp4mux.js', './js/mediafocus.js', './js/native.js', './js/backup.js', './js/bandeja.js', './js/autocalib.js', './img/logo.jpg'];
+  './js/video.js', './js/player.js', './js/cutfx.js', './js/mp4mux.js', './js/mediafocus.js', './js/native.js', './js/backup.js', './js/bandeja.js', './js/nube.js', './js/autocalib.js', './img/logo.jpg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
