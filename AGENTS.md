@@ -146,12 +146,13 @@ Una IA con el conector de Modal entra así (`-e abraham-ct-music`):
   abraham-ct-music servidor/estudio_modal.py`, con permiso de Abraham. Si cambia la dirección, va en `NUBE` de `js/bandeja.js`.
 
 ### Estado y pendientes
-- En revisión, la v0.69 (1 ene 2027), rama `nube/estudio-directo`: **Claude ve mis proyectos** (`js/nube.js`, `servidor/`, `herramientas/proyecto.py`).
+- v0.69 (1 ene 2027, publicada): **Claude ve mis proyectos** (`js/nube.js`, `servidor/`, `herramientas/proyecto.py`).
   - Sube con wifi, en silencio y 40 s después del último cambio; cada audio una sola vez y por pedazos. Lo que va a Eliminados sale de la nube.
     Se ve y se apaga en ⟳ › «Claude ve mis proyectos», donde también se borra todo lo de la nube.
   - `restoreBackup` acepta `para`/`deVersion`: el regreso actualiza ese proyecto y solo trae audios nuevos.
-  - Probado en Chrome contra el servidor real corriendo en local (`pruebas/nube_claude.py`). **Falta:** publicar el servidor en Modal y
-    confirmar su dirección ANTES de unir; después, el S25 Ultra con proyectos pesados.
+  - Probado en Chrome contra el servidor real corriendo en local (`pruebas/nube_claude.py`). El servidor se publicó el 1 ene 2027
+    con permiso de Abraham y se probó en Modal (rechaza permisos falsos; guarda, empaqueta y regresa 20 MB idénticos en un disco de
+    prueba). **Falta:** la primera subida desde el S25 Ultra, con proyectos pesados.
 - En revisión, la v0.68 (31 dic 2026), rama `gemini/tono-y-velocidad` (saliendo de `reto/tono-y-velocidad`): **Tono y velocidad** (`js/estirar.js`, `js/estirar-worker.js`, `js/tono.js`, `js/vendor/signalsmith-stretch.js`).
   - Motor: Signalsmith Stretch 1.3.2 WASM (licencia MIT guardada en `js/vendor/signalsmith-stretch.LICENSE.txt`), elegido tras compararlo con SoundTouchJS (WSOLA + LPC monofónico, MPL-2.0), Bungee (sin preservación de formantes en versión libre) y Rubber Band (GPL-2.0). Corre en Web Worker con progreso real en `busy(...)` y respaldo en hilo principal.
   - En regiones (menú flotante › ⋮ › «Tono y velocidad», individual y selección múltiple): tono de −12 a +12 semitonos, velocidad de 50 % a 200 %, «Cuidar la voz» encendido de fábrica (`formantBase = 100 Hz`), botones `−`/`+` (≥ 44 px), doble toque / toque en valor para volver al original, vista previa en vivo dentro de la canción o «Solo», y aviso antes de aplicar si la región al crecer chocaría con otra («Recorrer lo que sigue» por defecto o «Pista nueva abajo», sin borrar audio).
