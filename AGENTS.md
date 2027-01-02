@@ -132,7 +132,27 @@ en el celular que en la compu.
   trabaja canciones de artistas.
 - No le interesan el ecualizador visual ni efectos de una sola perilla.
 
+### Nube: abrir un proyecto de Abraham directo («mira mi proyecto…»)
+Arcadia sube sola una copia de sus proyectos a la app de Modal `arcadia-estudio`, espacio `abraham-ct-music` (código en `servidor/`).
+Una IA con el conector de Modal entra así (`-e abraham-ct-music`):
+1. **Lista:** `modal.Function.from_name("arcadia-estudio","listar").remote()` → id, título, pistas, tamaño y fecha de edición.
+2. **Bajar:** `modal.Function.from_name("arcadia-estudio","empaquetar").remote(id)` devuelve la ruta; `modal-volume-url download arcadia-estudio <ruta>`
+   da un link de un solo uso para `curl`.
+3. **Abrir:** `python3 herramientas/proyecto.py ver | sacar | mezcla` (la mezcla sale del motor real de Arcadia).
+4. **Regresar un cambio (con permiso de Abraham):** edita `proyecto.json`, `herramientas/proyecto.py vuelta …` y sube el archivo a
+   `/salida/<nombre>.arcadia` con `modal-volume-url upload`. Entra solo al mismo proyecto; si él lo movió mientras, queda «(mi versión)».
+- Son canciones de artistas: no las copies a repos, artifacts ni otros servicios, y borra lo bajado al terminar.
+- Sin secretos: el permiso del celular es el de la bandeja, y el servidor le pregunta a Quimera si sirve. Publicar: `modal deploy -e
+  abraham-ct-music servidor/estudio_modal.py`, con permiso de Abraham. Si cambia la dirección, va en `NUBE` de `js/bandeja.js`.
+
 ### Estado y pendientes
+- v0.69 (1 ene 2027, publicada): **Claude ve mis proyectos** (`js/nube.js`, `servidor/`, `herramientas/proyecto.py`).
+  - Sube con wifi, en silencio y 40 s después del último cambio; cada audio una sola vez y por pedazos. Lo que va a Eliminados sale de la nube.
+    Se ve y se apaga en ⟳ › «Claude ve mis proyectos», donde también se borra todo lo de la nube.
+  - `restoreBackup` acepta `para`/`deVersion`: el regreso actualiza ese proyecto y solo trae audios nuevos.
+  - Probado en Chrome contra el servidor real corriendo en local (`pruebas/nube_claude.py`). El servidor se publicó el 1 ene 2027
+    con permiso de Abraham y se probó en Modal (rechaza permisos falsos; guarda, empaqueta y regresa 20 MB idénticos en un disco de
+    prueba). **Falta:** la primera subida desde el S25 Ultra, con proyectos pesados.
 - En revisión, la v0.68 (31 dic 2026), rama `gemini/tono-y-velocidad` (saliendo de `reto/tono-y-velocidad`): **Tono y velocidad** (`js/estirar.js`, `js/estirar-worker.js`, `js/tono.js`, `js/vendor/signalsmith-stretch.js`).
   - Motor: Signalsmith Stretch 1.3.2 WASM (licencia MIT guardada en `js/vendor/signalsmith-stretch.LICENSE.txt`), elegido tras compararlo con SoundTouchJS (WSOLA + LPC monofónico, MPL-2.0), Bungee (sin preservación de formantes en versión libre) y Rubber Band (GPL-2.0). Corre en Web Worker con progreso real en `busy(...)` y respaldo en hilo principal.
   - En regiones (menú flotante › ⋮ › «Tono y velocidad», individual y selección múltiple): tono de −12 a +12 semitonos, velocidad de 50 % a 200 %, «Cuidar la voz» encendido de fábrica (`formantBase = 100 Hz`), botones `−`/`+` (≥ 44 px), doble toque / toque en valor para volver al original, vista previa en vivo dentro de la canción o «Solo», y aviso antes de aplicar si la región al crecer chocaría con otra («Recorrer lo que sigue» por defecto o «Pista nueva abajo», sin borrar audio).

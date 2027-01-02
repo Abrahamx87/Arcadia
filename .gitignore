@@ -3,3 +3,6 @@
 *.p12
 cap/
 __pycache__/
+
+__pycache__/
+*.arcadia

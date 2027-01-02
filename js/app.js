@@ -6,6 +6,7 @@ import * as native from './native.js';
 import { measureLoop } from './autocalib.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import * as inbox from './bandeja.js';
+import { createCloud } from './nube.js';
 import { CUT_FX, applyCutFx } from './cutfx.js';
 import * as store from './store.js';
 import { Engine, projectEnd, DEMO, encodeWav, encodeWavFloat, fadeAt, scheduleFades, FADE_SHAPES } from './engine.js';
@@ -38,8 +39,8 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.68';
-const SOON = { sync: 'Todavía no se puede mandar de Arcadia a Quimera ☁️' };
+const VERSION = '0.69';
+const SOON = {};
 
 const $ = (s, el = document) => el.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -336,8 +337,8 @@ document.addEventListener('input', (e) => { if (e.target.type === 'range') paint
 // Biblioteca
 // =====================================================================
 const SYNC = {
-  SYNCED: { icon: 'ic-cloud-done', color: 'var(--sync)', label: 'Sincronizado' },
-  PENDING: { icon: 'ic-cloud-up', color: 'var(--accent)', label: 'Por subir' },
+  SYNCED: { icon: 'ic-cloud-done', color: 'var(--sync)', label: 'Claude lo puede ver' },
+  PENDING: { icon: 'ic-cloud-up', color: 'var(--text-2)', label: 'Por subir' },
   LOCAL: { icon: 'ic-phone', color: 'var(--text-3)', label: 'Solo en este cel' },
 };
 
@@ -352,7 +353,7 @@ function renderLibrary() {
     return;
   }
   $('#project-list').innerHTML = list.map((p) => {
-    const sync = SYNC[p.syncStatus] || SYNC.LOCAL;
+    const sync = SYNC[!cloud.on() || p.deletedAt ? 'LOCAL' : cloud.synced(p) ? 'SYNCED' : cloud.pending().includes(p) ? 'PENDING' : 'LOCAL'];
     return `<div class="proj-row">
       ${trash || !p.tracks.some((t) => t.regions.length) ? `<div class="cover" style="background:linear-gradient(135deg, ${p.color}, #111)">${icon('ic-note')}</div>`
         : `<button class="cover play-cover${player?.project === p && player.playing ? ' playing' : ''}" data-play="${p.id}" aria-label="Reproducir ${esc(p.title)}" style="background:linear-gradient(135deg, ${p.color}, #111)">
@@ -3973,7 +3974,7 @@ function projectSheet() {
       <button class="sheet-item" data-a="level">${icon('ic-sparkle')}Nivelar volumen de las pistas</button>
       <button class="sheet-item" data-a="trans">${icon('ic-wave')}Agregar transición<span class="hint">subida, golpe…</span></button>
       <button class="sheet-item" data-a="export">${icon('ic-download')}Exportar canción (WAV)</button>
-      <button class="sheet-item" data-a="sync">${icon('ic-cloud-up')}Sincronizar con Quimera<span class="hint">Pronto</span></button>
+      <button class="sheet-item" data-a="sync">${icon('ic-cloud-up')}Claude ve mis proyectos<span class="hint">${cloudText()[0]}</span></button>
       <div class="sub" style="text-align:center;padding:14px 0 4px">Arcadia v${VERSION}</div>
     </div>`;
     const sy = el.querySelector('[data-range="sync"]');
@@ -4003,7 +4004,7 @@ function projectSheet() {
       if (a === 'master') masterSheet();
       if (a === 'compare') compareSheet();
       if (a === 'automix') autoMixSheet();
-      if (a === 'sync') toast(SOON.sync);
+      if (a === 'sync') cloudSheet();
     };
   });
 }
@@ -4462,7 +4463,7 @@ async function checkInbox(force) {
   box.state = 'busy'; renderInboxBanner();
   try {
     const all = await inbox.list(), got = boxList('recibidos');
-    for (const p of all) if (got.includes(boxKey(p))) inbox.done(p.id).catch(() => {});
+    for (const p of all) if (got.includes(boxKey(p))) inbox.done(p).catch(() => {});
     box.items = all.filter((p) => !got.includes(boxKey(p))); box.state = ''; box.at = Date.now();
   }
   catch (err) { console.warn('Bandeja', err); box.state = err.status === 401 ? 'expired' : 'offline'; if (box.state === 'expired') box.items = []; }
@@ -4509,7 +4510,7 @@ function inboxSheet() {
       if (!item) return;
       if (btn.dataset.a === 'drop') {
         if (btn.dataset.sure === undefined) { btn.dataset.sure = ''; btn.textContent = '¿Seguro?'; return; }
-        try { await inbox.done(item.id); } catch (err) { return toast('No se pudo descartar. Revisa tu internet.'); }
+        try { await inbox.done(item); } catch (err) { return toast('No se pudo descartar. Revisa tu internet.'); }
         setFailed(item, false);
         box.items = box.items.filter((p) => p !== item); renderInboxBanner();
         return box.items.length ? inboxSheet() : closeSheet();
@@ -4556,7 +4557,7 @@ async function addFromInbox(item) {
   }
   // Ya está guardado aquí. Si no se puede avisar a Quimera, solo se queda la copia en la bandeja.
   mark('recibidos', item, true);
-  try { await inbox.done(item.id); } catch (err) { console.warn('Bandeja', err); }
+  try { await inbox.done(item); } catch (err) { console.warn('Bandeja', err); }
   box.adding = null;
   box.items = box.items.filter((p) => p !== item);
   renderInboxBanner();
@@ -4566,6 +4567,61 @@ async function addFromInbox(item) {
   return true;
 }
 $('#inbox').addEventListener('click', openInbox);
+
+// =====================================================================
+// Nube de Arcadia: Claude puede abrir tus proyectos directo (js/nube.js)
+// =====================================================================
+const cloud = createCloud({
+  store, version: VERSION, cover: 'cover:',
+  projects: () => S.projects, current: () => S.project,
+  idle: () => !engine.playing && !S.recording && !player.playing && !live.on && !comparing,
+  onChange: () => { if ($('#overlay .cloud-body')) paintCloud(); if (!S.project && !cloud.st.busy) renderLibrary(); },
+});
+/** [corto, largo] de cómo va. */
+function cloudText() {
+  const { all, up } = cloud.counts(), s = cloud.st;
+  if (!inbox.linked()) return ['Sin conectar', 'Primero conecta Arcadia con Quimera, una sola vez.'];
+  if (!cloud.on()) return ['Apagado', 'Claude no puede ver tus proyectos.'];
+  if (s.busy) return ['Subiendo…', s.busy === 'x' ? 'Revisando qué falta…' : `Subiendo «${s.busy}» · ${Math.round(s.progress * 100)} %`];
+  if (s.error) return ['Con un problema', { permiso: 'El permiso ya no sirve. Vuelve a conectar Arcadia desde Quimera.', llena: 'La nube está llena. Dile a Claude para que la limpie.', red: 'No se pudo subir. Se intenta otra vez en un rato.' }[s.error]];
+  if (s.waiting === 'wifi') return ['Espera wifi', `${up} de ${all} arriba. Los demás suben solos cuando tengas wifi.`];
+  if (s.waiting === 'red') return ['Sin internet', `${up} de ${all} arriba. Los demás suben cuando regrese el internet.`];
+  return up >= all ? ['Al día', all ? `Claude ya puede ver ${all === 1 ? 'tu proyecto' : `tus ${all} proyectos`}.` : 'Tus proyectos van a subir solos.'] : [`${up} de ${all}`, `${up} de ${all} arriba. Los demás suben solos en un momento.`];
+}
+function paintCloud() {
+  const el = $('#overlay .cloud-body'); if (!el) return;
+  el.querySelector('.cloud-now').textContent = cloudText()[1];
+  const bar = el.querySelector('.inbox-bar'), go = el.querySelector('[data-a="now"]');
+  bar.hidden = !cloud.st.busy; bar.firstElementChild.style.transform = `scaleX(${cloud.st.progress})`;
+  bar.setAttribute('aria-valuenow', Math.round(cloud.st.progress * 100));
+  if (go) { go.hidden = !!cloud.st.busy || !cloud.pending().length; go.textContent = cloud.st.waiting === 'wifi' ? 'Subir ahora con mis datos' : 'Subir ahora'; }
+}
+function cloudSheet() {
+  openSheet((el) => {
+    const linked = inbox.linked(), on = cloud.on();
+    el.innerHTML = sheetHead('Claude ve mis proyectos') + `<div class="sheet-body cloud-body">
+      <p class="sub">Dile a Claude «mira mi proyecto» con el nombre de la canción y lo abre directo: pistas, cortes, efectos y volúmenes. Lo que él cambie regresa solo a tu Biblioteca.</p>
+      <div class="inbox-note sub cloud-now" role="status"></div>
+      <div class="inbox-bar" role="progressbar" aria-label="Subiendo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
+      ${!linked ? `<a class="btn primary inbox-main" href="${inbox.QUIMERA}/" target="_blank" rel="noopener">Abrir Quimera</a><p class="sub">Ahí toca tu saldo, arriba, y luego «Conectar Arcadia».</p>` : `
+      ${on ? '<button class="btn primary inbox-main" data-a="now">Subir ahora</button>' : ''}
+      <button class="sheet-item" data-a="toggle">${icon(on ? 'ic-cloud-done' : 'ic-cloud-up')}${on ? 'Dejar de subir' : 'Activar'}</button>
+      <button class="sheet-item danger" data-a="wipe">${icon('ic-delete')}Borrar lo que está en la nube</button>
+      <p class="sub">Se guarda en tu propia cuenta de Modal. Sube con wifi y nunca mientras algo suena o grabas.</p>`}
+    </div>`;
+    paintCloud();
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-x]')) return closeSheet();
+      const b = e.target.closest('[data-a]'), a = b?.dataset.a;
+      if (a === 'now') cloud.run(true);
+      if (a === 'toggle') { cloud.setOn(!on); cloudSheet(); cloud.run(); }
+      if (a === 'wipe') {
+        if (b.dataset.sure === undefined) { b.dataset.sure = ''; b.lastChild.textContent = '¿Seguro? Tus proyectos del celular se quedan'; return; }
+        try { await cloud.wipe(); toast('La copia de la nube se borró. Tu celular sigue igual.'); cloudSheet(); } catch (err) { toast('No se pudo borrar. Revisa tu internet.'); }
+      }
+    };
+  });
+}
 
 async function route() {
   if (takeIncoming()) {
@@ -4625,6 +4681,7 @@ function backupSheet() {
       <div class="sub" style="margin-bottom:8px">Guarda <b>todos</b> tus proyectos (con sus audios y portadas) en un solo archivo. Con él los pasas de Chrome a la app de Android, o a otro celular.</div>
       <button class="sheet-item" data-a="save">${icon('ic-download')}Guardar respaldo (${n} proyecto${n === 1 ? '' : 's'})</button>
       <button class="sheet-item" data-a="load">${icon('ic-cloud-up')}Cargar un respaldo</button>
+      <button class="sheet-item" data-a="cloud">${icon('ic-cloud-done')}Claude ve mis proyectos<span class="hint">${cloudText()[0]}</span></button>
       ${app ? `<button class="sheet-item" data-a="upd">${icon('ic-sync')}Buscar actualización<span class="hint" id="app-build"></span></button>`
             : `<a class="sheet-item" href="${APK_URL}" target="_blank" rel="noopener">${icon('ic-download')}Descargar la app de Android</a>`}
     </div>`;
@@ -4634,6 +4691,7 @@ function backupSheet() {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (a === 'save') { closeSheet(); saveBackup(); }
       if (a === 'load') { closeSheet(); $('#backup-input').value = ''; $('#backup-input').click(); }
+      if (a === 'cloud') cloudSheet();
       if (a === 'upd') { closeSheet(); checkAppUpdate(true); }
     };
   });
@@ -4789,6 +4847,8 @@ $('#app-version').textContent = 'v' + VERSION;
   renderInboxBanner();
   await route();
   setTimeout(autoInbox, 1500);
+  setTimeout(() => cloud.run(), 6000);              // ponerse al día al abrir
+  setInterval(() => cloud.run(), 20000);            // sin cambios no pide nada a internet
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(autoInbox, 1200); });
   if (native.isApp()) {
     document.body.classList.add('is-app');

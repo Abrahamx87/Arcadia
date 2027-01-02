@@ -1,2 +1,4 @@
 playwright==1.63.0
 pillow
+fastapi==0.170.9
+httpx
