@@ -210,6 +210,22 @@ public class ArcadiaNativePlugin extends Plugin {
         call.resolve();
     }
 
+    // ================= Subida a la nube: seguir aunque te salgas =================
+
+    @PluginMethod
+    public void uploading(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        String title = call.getString("title", "Subiendo tus proyectos"), text = call.getString("text", "");
+        int percent = call.getInt("percent", 0);
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (on) UploadService.show(getContext(), title, text, percent);
+                else UploadService.hide();
+                call.resolve();
+            } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+        });
+    }
+
     // ================= Archivos (guardar / compartir) =================
 
     @PluginMethod

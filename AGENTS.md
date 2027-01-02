@@ -146,6 +146,14 @@ Una IA con el conector de Modal entra así (`-e abraham-ct-music`):
   abraham-ct-music servidor/estudio_modal.py`, con permiso de Abraham. Si cambia la dirección, va en `NUBE` de `js/bandeja.js`.
 
 ### Estado y pendientes
+- En revisión, la v0.70 (1 ene 2027), rama `nube/subida-resistente`: **la subida a la nube ya no se traba al salirte** (reporte de Abraham con capturas).
+  - Causa, vista en los registros de Modal: Android corta la conexión al salirte, cada audio volvía a empezar de cero (40 MB tirados) y luego
+    la app esperaba minutos. Ahora: pedazos de 1 MB, 3 a la vez; el servidor dice cuáles ya tiene (`partes`) y solo van los que faltan;
+    al regresar (`cloud.wake`) se sueltan las peticiones colgadas y sigue de inmediato. Salirte no cuenta como falla.
+  - En el APK, `UploadService.java` (servicio `dataSync` con notificación) evita que Android congele la app mientras sube.
+  - El servidor acepta también a la v0.69 (pedazos de 4 MB). Hay que publicarlo ANTES que la app.
+  - `bandeja_quimera.py` tocaba el servidor real desde GitHub; ya no.
+  - Probado: Chrome, y el APK compila (Gradle, depuración). **Falta** verlo en el S25 Ultra: que siga con la pantalla apagada.
 - v0.69 (1 ene 2027, publicada): **Claude ve mis proyectos** (`js/nube.js`, `servidor/`, `herramientas/proyecto.py`).
   - Sube con wifi, en silencio y 40 s después del último cambio; cada audio una sola vez y por pedazos. Lo que va a Eliminados sale de la nube.
     Se ve y se apaga en ⟳ › «Claude ve mis proyectos», donde también se borra todo lo de la nube.

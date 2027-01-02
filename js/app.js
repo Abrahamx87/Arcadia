@@ -39,7 +39,7 @@ const TYPES = {
   BASS: { label: 'Bajo', icon: 'ic-bass' },
   OTHER: { label: 'Audio', icon: 'ic-wave' },
 };
-const VERSION = '0.69';
+const VERSION = '0.70';
 const SOON = {};
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -4575,15 +4575,16 @@ const cloud = createCloud({
   store, version: VERSION, cover: 'cover:',
   projects: () => S.projects, current: () => S.project,
   idle: () => !engine.playing && !S.recording && !player.playing && !live.on && !comparing,
+  keep: (s) => native.uploading(s),          // en la app, la subida sigue aunque te salgas
   onChange: () => { if ($('#overlay .cloud-body')) paintCloud(); if (!S.project && !cloud.st.busy) renderLibrary(); },
 });
 /** [corto, largo] de cómo va. */
 function cloudText() {
-  const { all, up } = cloud.counts(), s = cloud.st;
+  const { all, up } = cloud.counts(), s = cloud.st, mb = (b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0);
   if (!inbox.linked()) return ['Sin conectar', 'Primero conecta Arcadia con Quimera, una sola vez.'];
   if (!cloud.on()) return ['Apagado', 'Claude no puede ver tus proyectos.'];
-  if (s.busy) return ['Subiendo…', s.busy === 'x' ? 'Revisando qué falta…' : `Subiendo «${s.busy}» · ${Math.round(s.progress * 100)} %`];
-  if (s.error) return ['Con un problema', { permiso: 'El permiso ya no sirve. Vuelve a conectar Arcadia desde Quimera.', llena: 'La nube está llena. Dile a Claude para que la limpie.', red: 'No se pudo subir. Se intenta otra vez en un rato.' }[s.error]];
+  if (s.busy) return ['Subiendo…', s.busy === 'x' ? 'Revisando qué falta…' : s.paused ? 'En pausa mientras suena. Sigue sola cuando pares.' : `Subiendo «${s.busy}» · ${s.total ? `${mb(s.sent)} de ${mb(s.total)} MB` : 'revisando…'}\n${up} de ${all} proyectos listos`];
+  if (s.error) return ['Con un problema', { permiso: 'El permiso ya no sirve. Vuelve a conectar Arcadia desde Quimera.', llena: 'La nube está llena. Dile a Claude para que la limpie.', red: 'Se cortó la conexión. Sigue sola donde se quedó en un momento.' }[s.error]];
   if (s.waiting === 'wifi') return ['Espera wifi', `${up} de ${all} arriba. Los demás suben solos cuando tengas wifi.`];
   if (s.waiting === 'red') return ['Sin internet', `${up} de ${all} arriba. Los demás suben cuando regrese el internet.`];
   return up >= all ? ['Al día', all ? `Claude ya puede ver ${all === 1 ? 'tu proyecto' : `tus ${all} proyectos`}.` : 'Tus proyectos van a subir solos.'] : [`${up} de ${all}`, `${up} de ${all} arriba. Los demás suben solos en un momento.`];
@@ -4607,7 +4608,7 @@ function cloudSheet() {
       ${on ? '<button class="btn primary inbox-main" data-a="now">Subir ahora</button>' : ''}
       <button class="sheet-item" data-a="toggle">${icon(on ? 'ic-cloud-done' : 'ic-cloud-up')}${on ? 'Dejar de subir' : 'Activar'}</button>
       <button class="sheet-item danger" data-a="wipe">${icon('ic-delete')}Borrar lo que está en la nube</button>
-      <p class="sub">Se guarda en tu propia cuenta de Modal. Sube con wifi y nunca mientras algo suena o grabas.</p>`}
+      <p class="sub">Se guarda en tu propia cuenta de Modal. Sube con wifi y nunca mientras algo suena o grabas. ${native.isApp() ? 'Puedes salirte de la app: verás el avance en tus notificaciones.' : 'Deja Arcadia abierta mientras sube; si te sales, sigue donde se quedó.'}</p>`}
     </div>`;
     paintCloud();
     el.onclick = async (e) => {
@@ -4849,6 +4850,8 @@ $('#app-version').textContent = 'v' + VERSION;
   setTimeout(autoInbox, 1500);
   setTimeout(() => cloud.run(), 6000);              // ponerse al día al abrir
   setInterval(() => cloud.run(), 20000);            // sin cambios no pide nada a internet
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => cloud.wake(), 400); });
+  window.addEventListener('online', () => cloud.wake());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(autoInbox, 1200); });
   if (native.isApp()) {
     document.body.classList.add('is-app');

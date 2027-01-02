@@ -57,6 +57,7 @@ permisos = [
     "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.REQUEST_INSTALL_PACKAGES",
     "android.permission.WAKE_LOCK",
@@ -65,6 +66,7 @@ extra = "".join(f'    <uses-permission android:name="{p}" />\n' for p in permiso
 x = x.replace("</manifest>", extra + "</manifest>")
 componentes = '''
         <service android:name=".MediaService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".UploadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".InstallResultReceiver" android:exported="false" />
 '''
 if "androidx.core.content.FileProvider" not in x:

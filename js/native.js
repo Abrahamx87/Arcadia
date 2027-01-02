@@ -94,3 +94,10 @@ export async function normalAudio() {
   if (!isApp()) return null;
   try { return await N().normalAudio(); } catch (e) { return null; }
 }
+
+// ---------- Subir a la nube sin que Android congele la app ----------
+/** Enseña el avance en una notificación y deja que la subida siga aunque te salgas. Con `null` se quita. */
+export async function uploading(state) {
+  if (!isApp()) return false;
+  try { await N().uploading(state ? { on: true, ...state } : { on: false }); return true; } catch (e) { console.warn('subida', e); return false; }
+}

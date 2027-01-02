@@ -32,7 +32,7 @@ def quimera(r):
 link=lambda u=Q,t=T: '#recibir='+urllib.parse.quote(json.dumps(dict(u=u,bandeja=t,id='')))
 with sync_playwright() as p:
     b=p.chromium.launch(channel='chrome',args=['--autoplay-policy=no-user-gesture-required']); cx=b.new_context(viewport={'width':412,'height':900},device_scale_factor=2,has_touch=True,is_mobile=True)
-    cx.route(Q+'/**',quimera); pg=cx.new_page(); errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
+    cx.route(Q+'/**',quimera); cx.route('**/*arcadia-estudio*/**',lambda r: r.abort()); pg=cx.new_page(); errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
     titulos=lambda: pg.evaluate("__arcadia.S().projects.map(x=>x.title)")
     pg.goto(URL+'?debug'); pg.wait_for_timeout(2500)
     revisar('sin conectar no pregunta nada a Quimera', not E['pedidos'])
