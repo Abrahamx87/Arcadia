@@ -10,6 +10,7 @@ from typing import Callable
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from starlette.requests import ClientDisconnect
 
 from estudio_datos import TROZO, Estudio, Falta
 
@@ -50,10 +51,13 @@ def crear_api(estudio: Estudio, es_valido: Callable[[str], bool | None], guardar
     def cuerpo(tope: int):
         async def leer(request: Request, _=Depends(permiso)) -> bytes:
             datos = bytearray()
-            async for pedazo in request.stream():
-                datos += pedazo
-                if len(datos) > tope:
-                    raise HTTPException(413, "Demasiado grande.")
+            try:
+                async for pedazo in request.stream():
+                    datos += pedazo
+                    if len(datos) > tope:
+                        raise HTTPException(413, "Demasiado grande.")
+            except ClientDisconnect:              # se salió de la app o se fue la red: es normal, no un error del servidor
+                raise HTTPException(408, "La conexión se cortó.")
             return bytes(datos)
         return leer
 
@@ -72,9 +76,9 @@ def crear_api(estudio: Estudio, es_valido: Callable[[str], bool | None], guardar
         return escribe(estudio.guardar_proyecto, datos)
 
     @api.post("/audio")
-    def audio(id: str, n: int, de: int, datos: bytes = Depends(cuerpo(TROZO))):
+    def audio(id: str, n: int, de: int, tam: int = TROZO, peso: int = 0, datos: bytes = Depends(cuerpo(TROZO))):
         with candado:
-            r = estudio.guardar_parte(id, n, de, datos)
+            r = estudio.guardar_parte(id, n, de, datos, tam, peso)
             if r["listo"]:
                 guardar()
             return r

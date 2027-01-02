@@ -11,7 +11,7 @@ Q='https://uknowmjau--amia-web.us-east.modal.run'; T='ab12'*10
 NUBE=re.search(r"NUBE = '([^']+)'",(RAIZ/'js/bandeja.js').read_text())[1]
 TROZO=estudio_datos.TROZO
 disco=pathlib.Path(tempfile.mkdtemp()); est=estudio_datos.Estudio(disco)
-srv=TestClient(estudio_api.crear_api(est,lambda p: p==T)); E={'pedidos':[],'cortes':1,'red':True}
+srv=TestClient(estudio_api.crear_api(est,lambda p: p==T)); E={'pedidos':[],'cortes':1,'red':True,'colgar':False,'colgados':0,'tope':None}
 def quimera(r): r.fulfill(headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'X-Bandeja'},status=204 if r.request.method=='OPTIONS' else 200,json={'proyectos':[]})
 def nube(r):
     q=r.request; u=q.url[len(NUBE):]
@@ -19,6 +19,10 @@ def nube(r):
         E['pedidos'].append((q.method,u))
         if not E['red']: return r.abort()
         if u.startswith('/audio') and E['cortes']: E['cortes']-=1; return r.abort()
+        if u.startswith('/audio') and E['colgar']: E['colgados']+=1; return          # Android congeló la app: la petición nunca contesta
+        if u.startswith('/audio') and E['tope'] is not None:
+            if E['tope']<=0: return r.abort()
+            E['tope']-=1
     h={k:v for k,v in q.headers.items() if k in('x-bandeja','origin','access-control-request-method','access-control-request-headers')}; h['origin']='https://localhost'
     x=srv.request(q.method,u,headers=h,content=q.post_data_buffer); cab={k:v for k,v in x.headers.items() if k.startswith('access-control')}
     if 'access-control-allow-origin' in cab: cab['access-control-allow-origin']=q.headers.get('origin','*')   # aquí la página vive en localhost:puerto
@@ -72,6 +76,22 @@ with sync_playwright() as p:
     pg.evaluate("(async()=>{const a=__arcadia,p=a.S().projects.find(x=>x.id==='can1');p.tracks[0].volume=.11;p.updatedAt=Date.now();await a.store.saveProject(p)})()")
     z=regresa('cambio-2',lambda pr: pr['tracks'][0].update(volume=.33)); revisar('sin audio nuevo el regreso pesa casi nada',z<5000,z)
     abre(6); espera(lambda: len(can1())==2); c={x[1]:x[2][0][1] for x in can1()}; revisar('no pisa lo que él movió',c=={'ANORMAL':.33,'ANORMAL (mi versión)':.11},c)
+    # salirse a la mitad: un audio pesado (12 MB) se corta y sigue donde se quedó
+    pg.evaluate("""async()=>{const a=__arcadia,sr=44100,n=sr*68,b=new Uint8Array(44+n*4),v=new DataView(b.buffer),w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+      w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,sr,true);v.setUint32(28,sr*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*4,true);
+      for(let i=44;i<b.length;i++)b[i]=(i*2654435761>>>13)&255; await a.store.saveAudio('pesado',new Blob([b],{type:'audio/wav'}),'pesado.wav');
+      await a.store.saveProject({id:'can3',title:'JAMES BOND',bpm:120,createdAt:1,updatedAt:Date.now()-60000,deletedAt:null,color:'#B400FF',masterVolume:1,tracks:[{id:'pt',type:'VOCAL',name:'Voz',color:'#B400FF',volume:.8,pan:0,muted:false,solo:false,effects:[],regions:[{id:'pr',name:'Voz',audioId:'pesado',start:0,offset:0,length:60}]}]})}""")
+    partes=lambda: sum(1 for x in (disco/'partes').rglob('*') if x.is_file()); tope=lambda t: [t for t in est.listar() if t['titulo']=='JAMES BOND']
+    subidos=lambda: sum(1 for m,u in E['pedidos'] if u.startswith('/audio?id=pesado'))
+    E['tope']=5; E['pedidos'].clear(); abre('6b'); espera(lambda: partes()>=5); pg.wait_for_timeout(1500)
+    revisar('se corta a la mitad',partes()==5 and not tope(0),partes())
+    E['tope']=None; E['colgar']=True; E['pedidos'].clear(); abre('6c'); espera(lambda: E['colgados']>=3)   # cierra la app y vuelve: pide solo lo que falta
+    pg.tap('#lib-backup'); pg.tap('[data-a="cloud"]'); pg.wait_for_timeout(500); t=pg.inner_text('.cloud-now'); revisar('el avance empieza donde iba','5.0 de 11' in t,t); pg.screenshot(path=captura('nube_d.png')); pg.tap('#overlay [data-x]')
+    pg.evaluate("Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(1500)
+    E['colgar']=False; E['pedidos'].clear()                            # regresa 30 s después con las peticiones muertas
+    pg.evaluate("(()=>{const n=Date.now;Date.now=()=>n()+30000;Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'});document.dispatchEvent(new Event('visibilitychange'))})()")
+    revisar('al regresar sigue de inmediato y termina',espera(lambda: tope(0),12)); revisar('sin repetir lo que ya había subido',subidos()==12-5,subidos())
+    revisar('el audio pesado queda idéntico',(disco/'audios/pesado').stat().st_size==44+44100*68*4 and not partes(),partes())
     # borrar en el celular borra en la nube; y se puede apagar y borrar todo
     pg.evaluate("(async()=>{const a=__arcadia,p=a.S().projects.find(x=>x.id==='can2');p.deletedAt=Date.now();await a.store.saveProject(p)})()"); abre(7)
     revisar('lo que elimina también sale de la nube',espera(lambda: 'can2' not in [x['id'] for x in est.listar()]),[x['id'] for x in est.listar()]); pg.wait_for_timeout(3000)

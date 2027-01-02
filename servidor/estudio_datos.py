@@ -3,7 +3,7 @@
 Carpeta (Volume `arcadia-estudio`):
   proyectos/<id>.json    {v, recibido, app, project, audio: [{id, name, type, size}]}
   audios/<id>            cada audio, una sola vez aunque lo usen varios proyectos
-  partes/<id>/<n>        audios a medio subir
+  partes/<id>~<tam>~<peso>/<n>  audios a medio subir: al regresar sigue desde ahí
   salida/<id>.arcadia    lo que Claude deja listo; Arcadia lo recoge y lo retira
   paquetes/<id>.arcadia  un proyecto completo en un archivo, para que Claude lo baje
 """
@@ -21,6 +21,7 @@ ID = re.compile(r"^[\w:.-]{1,140}$")
 TROZO = 4 * 1024 * 1024
 MAX_AUDIO = 1024 ** 3              # 1 GB por audio
 MAX_TOTAL = 200 * 1024 ** 3        # freno: el primer TiB es gratis, pero un error no debe llenarlo
+SUBIDA = (1024 * 1024, TROZO)       # tamaños de pedazo al subir: 1 MB (v0.70) y 4 MB (v0.69)
 HUERFANO_S = 7 * 24 * 3600         # un audio que ya no usa ningún proyecto se borra a la semana
 MAGIA = b"ARCADIA1"
 
@@ -64,6 +65,8 @@ class Estudio:
             pid = _seguro(proyecto["id"])
             pedidos = {_seguro(a["id"]): (a["id"], int(a["size"])) for a in audio}
             assert isinstance(proyecto["tracks"], list)
+            tam = int(d.get("tam") or TROZO)
+            assert tam in SUBIDA
         except Falta:
             raise
         except Exception:
@@ -71,7 +74,8 @@ class Estudio:
         hay = self._dir("audios")
         faltan = [i for n, (i, peso) in pedidos.items() if not (hay / n).is_file() or (hay / n).stat().st_size != peso]
         if faltan:
-            return {"ok": False, "faltan": faltan}
+            # lo que ya llegó de cada uno: el celular sigue donde se quedó en vez de empezar de cero
+            return {"ok": False, "faltan": faltan, "partes": {i: self._llegaron(_seguro(i), tam, pedidos[_seguro(i)][1]) for i in faltan}}
         cuerpo = {"v": 1, "recibido": int(time.time() * 1000), "app": str(d.get("app") or "")[:20], "project": proyecto,
                   "audio": [{"id": a["id"], "name": str(a.get("name") or "")[:200], "type": str(a.get("type") or "")[:60], "size": int(a["size"])} for a in audio],
                   "perdidos": [str(x)[:140] for x in d.get("perdidos") or []][:200]}
@@ -79,13 +83,20 @@ class Estudio:
         self.limpiar()
         return {"ok": True}
 
-    def guardar_parte(self, audio_id: str, n: int, de: int, datos: bytes) -> dict:
+    def _llegaron(self, nombre: str, tam: int, peso: int) -> list[int]:
+        caja = self.base / "partes" / f"{nombre}~{tam}~{peso}"
+        return sorted(int(x.name) for x in caja.iterdir() if x.name.isdigit()) if caja.is_dir() else []
+
+    def guardar_parte(self, audio_id: str, n: int, de: int, datos: bytes, tam: int = TROZO, peso: int = 0) -> dict:
         nombre = _seguro(audio_id)
-        if not (1 <= de <= MAX_AUDIO // TROZO and 0 <= n < de) or not datos or len(datos) > TROZO or (n < de - 1 and len(datos) != TROZO):
+        if tam not in SUBIDA or not (1 <= de <= MAX_AUDIO // tam and 0 <= n < de) or not datos or len(datos) > tam or (n < de - 1 and len(datos) != tam):
             raise Falta(400, "Pedazo inválido.")
         if n == 0 and sum(a.stat().st_size for a in self._dir("audios").iterdir()) > MAX_TOTAL:
             raise Falta(507, "La nube de Arcadia está llena.")
-        caja = self.base / "partes" / nombre
+        listo = self._dir("audios") / nombre
+        if peso and listo.is_file() and listo.stat().st_size == peso:
+            return {"listo": True}               # un pedazo repetido de un audio que ya quedó completo
+        caja = self.base / "partes" / f"{nombre}~{tam}~{max(0, peso)}"
         self._escribir(caja / str(n), datos)
         for vieja in caja.iterdir():             # restos de otra versión del mismo audio
             if vieja.name.isdigit() and int(vieja.name) >= de:
@@ -123,6 +134,9 @@ class Estudio:
             except (ValueError, KeyError, OSError):
                 return                           # si uno no se puede leer, no se borra nada
         ahora = time.time()
+        for caja in self._dir("partes").iterdir():           # subidas abandonadas
+            if ahora - max((x.stat().st_mtime for x in caja.iterdir()), default=caja.stat().st_mtime) >= HUERFANO_S:
+                shutil.rmtree(caja, ignore_errors=True)
         for a in self._dir("audios").iterdir():
             if a.name not in usados and ahora - a.stat().st_mtime >= edad:
                 a.unlink(missing_ok=True)
